@@ -1,26 +1,40 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-if [[ $EUID -eq 0 ]]; then echo "Run without sudo." >&2; exit 1; fi
+# What happened, what stayed as it was, what to do.
+trouble() { printf '\n%s\n%s\n\n%s\n' "$1" "$2" "$3" >&2; exit 1; }
+if [[ $EUID -eq 0 ]]; then trouble "Voice Broker belongs to one person, so it doesn't run as administrator (root)." "Nothing was changed." "Run this again without sudo."; fi
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 base="$HOME/Library/Application Support/VoiceBrokerRuntime"
 profile="$HOME/Library/Application Support/VoiceBroker"
 python="$base/bin/python"
+no_python() {
+  trouble "Voice Broker needs Python 3.13, and this Mac doesn't have it." "Nothing was changed." \
+    "Install Python 3.13 from https://www.python.org/downloads/ and start this again. Another version beside it doesn't matter."
+}
+put_in_place() {
+  echo "Downloading and installing (about a minute)" >&2
+  "$python" -I -m pip install --disable-pip-version-check "$src" >"$base/install.log" 2>&1 || trouble "Voice Broker couldn't be installed." \
+    "Your settings are in another folder and weren't touched. What is already there is used again next time." \
+    "Usually the download failed. Check your internet connection, then double-click Voice Broker.command again. The whole story is in $base/install.log"
+}
 label="local.voicebroker.desktop"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 case "${1:-install}" in
   open)
     # An older version, or an installation that broke off, does not know what the icon runs.
     if ! "$python" -I -c 'from voice_broker.desktop import open_app' 2>/dev/null; then
-      echo "Installing Voice Broker for your user. This takes about a minute."
       if "$python" -I -m pip --version >/dev/null 2>&1; then
-        "$python" -I -m pip install --disable-pip-version-check "$src"
+        put_in_place
       elif [[ -e "$base" ]]; then
-        echo "An earlier installation did not finish. Delete this folder, then start again: $base" >&2
-        echo "Your settings are in another folder and stay: $profile" >&2
-        exit 1
+        trouble "An earlier installation stopped halfway, and it can't go on from there." "Your settings are in another folder and stay: $profile" \
+          "Delete this folder, then start again: $base"
       else
-        command -v python3.13 >/dev/null || { echo "Install Python 3.13 from https://www.python.org/downloads/ and try again." >&2; exit 1; }
+        command -v python3.13 >/dev/null || no_python
+        echo "Installing Voice Broker for your user. Nothing starts by itself."
+        echo "  Goes into   $base"
+        echo "  Downloads   the parts it needs, from pypi.org"
+        echo
         bash "$src/desktop/macOS.command" install >/dev/null
       fi
     fi
@@ -36,12 +50,16 @@ case "${1:-install}" in
     exec "$python" -I -m voice_broker.desktop open
     ;;
   install)
-    if [[ -e "$base" || -L "$base" ]]; then echo "Existing runtime. No changes made." >&2; exit 1; fi
+    if [[ -e "$base" || -L "$base" ]]; then
+      trouble "Voice Broker is already installed here." "Nothing was changed." "Double-click Voice Broker.command to open it, also if it was never finished.
+For a newer version, docs/desktop.md says how."
+    fi
+    command -v python3.13 >/dev/null || no_python
     python3.13 -I -m venv "$base"
-    "$python" -I -m pip install --disable-pip-version-check "$src"
+    put_in_place
     if [[ ! -e "$profile" ]]; then "$python" -I -m voice_broker.desktop init; fi
     "$python" -I -m voice_broker.desktop clients
-    echo "Open setup with bash desktop/macOS.command settings"
+    echo "Installed. Now set it up with: bash desktop/macOS.command settings"
     ;;
   start) exec "$python" -I -m voice_broker.desktop serve ;;
   login|unlogin)
@@ -57,12 +75,12 @@ if action == "login":
     path.parent.mkdir(exist_ok=True)
     with path.open("xb") as out:
         plistlib.dump(job, out)
-    print("Starts at the next sign-in.")
+    print("Voice Broker starts when you sign in next time.")
 else:
     if path.is_symlink() or plistlib.loads(path.read_bytes()) != job:
-        raise SystemExit("Unexpected LaunchAgent. Left unchanged.")
+        raise SystemExit("The start entry isn't the one Voice Broker makes, so it was left alone. Remove it yourself: " + str(path))
     path.unlink()
-    print("Login item removed. Use stop to end a running service.")
+    print("Voice Broker doesn't start by itself any more. If it is running, it goes on until you stop it.")
 PY
     ;;
   settings|doctor|clients|stop|enable) exec "$python" -I -m voice_broker.desktop "$1" ;;
