@@ -540,6 +540,10 @@ summary {
   color: var(--soft);
 }
 
+.default:empty {
+  display: none;
+}
+
 /* the bridge */
 .bridge {
   display: block;

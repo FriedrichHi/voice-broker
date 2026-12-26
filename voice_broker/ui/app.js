@@ -93,7 +93,7 @@ const HELP_BUTTONS = {
 function problemHtml(p) {
   const link = LINKS[(p.action || "").replace("get-", "")];
   return (
-    `<div class="problem" role="alert"><strong>${esc(p.what)}</strong>${p.do ? `<p>${esc(p.do)}</p>` : ""}${p.kept ? `<p class="kept">${esc(p.kept)}</p>` : ""}` +
+    `<div class="problem" role="group" aria-label="What went wrong"><strong tabindex="-1">${esc(p.what)}</strong>${p.kept ? `<p class="kept">${esc(p.kept)}</p>` : ""}${p.do ? `<p>${esc(p.do)}</p>` : ""}` +
     (link ? `<p><a href="${link[1]}" target="_blank" rel="noreferrer">${link[0]}</a></p>` : "") +
     (HELP_BUTTONS[p.action] ? controls(HELP_BUTTONS[p.action]()) : "") +
     (p.detail
@@ -132,6 +132,7 @@ function showProblem(p) {
   } else {
     ($("#trouble") || $("#main")).prepend(node);
   }
+  if (!node.contains(document.activeElement) && document.activeElement?.getAttribute("aria-invalid") !== "true") $("strong", node).focus({ preventScroll: true });
   node.scrollIntoView({ block: "nearest" });
 }
 function toast(msg) {
@@ -205,9 +206,10 @@ function pretty(k, v) {
   if (typeof v === "boolean") return v ? "On" : "Off";
   return w.values?.[v] ?? (w.show ? w.show(v) : String(v));
 }
+const hasList = (k) => k !== "quiet" && Array.isArray(s.schema[k]) && typeof s.schema[k][0] !== "boolean";
 function defaultLine(k) {
   const v = draft[k];
-  if (same(k, v)) return `<small>This is the default.</small>`;
+  if (same(k, v)) return hasList(k) ? "" : `<small>This is the default.</small>`; // a list marks its default itself
   return `<small><b>Changed.</b> Default: ${esc(pretty(k, firstChoice(k)))}</small> ${button("default-" + k, "Use the default", "quiet")}`;
 }
 const riskOf = (k) => (WORDS[k].risk?.when.includes(draft[k]) ? `<p class="risk"><b>Good to know:</b> ${esc(WORDS[k].risk.text)}</p>` : "");
@@ -303,7 +305,7 @@ ${controls(button("step-choose", "Back"), button("phone-done", "Next", "primary"
 <dt>Saved on this computer</dt><dd>These choices and the access token, in a folder only you can read.</dd>
 <dt>Leaves this computer</dt><dd>Each request, with the text of the task, goes to your ntfy server and to your phone. Codex and Hermes talk to the companies that run their models.</dd>
 <dt>Starts by itself</dt><dd>Nothing. You can switch that on later.</dd>
-<dt>Runs without asking you</dt><dd>Listing sessions and reading their answers. Starting, messaging, interrupting and ending take your tap, or a window you opened.</dd></dl>
+<dt>Runs without asking you</dt><dd>Listing sessions and reading their answers. Starting, messaging and ending take your tap or a window you opened. Interrupting always takes your tap.</dd></dl>
 ${progress()}
 ${busy ? controls(button("halt", "Stop checking")) : controls(button("step-phone", "Back"), button("send", "Check and send a code", "primary"))}`;
   },
@@ -508,12 +510,12 @@ const pages = {
           ? row("To your ntfy server", `Each request with the text of its task, reminders, and notices about steps in a window. Goes to <span class="path">${esc(s.phone.ntfy)}</span> and from there to your phone. The buttons in these messages work for everybody who can read the topic. How ntfy delivers them, and through whom, depends on your server and phone.`)
           : row("Nothing yet", "No phone is connected.")) +
           (s.phone ? row("Through your private address", "Your phone opens the full request there and sends back your decision. Whoever runs that address, or a program in front of it, can see both. Use your own and switch off its request log.") : "") +
-          row("To your assistant", "When it connects: your wishes under How it talks to you, with your own words. Without asking you: the list of actions, the path of your project folder, the state and results of requests, and the names, questions and answers of sessions. It may pass all of this on to the company behind it.") +
+          row("To your assistant", "When it connects: your wishes under How it talks to you, with your own words. Without asking you: the list of actions, the path of your project folder, requests with their text, state and results, also those that wait or were refused, and the names, questions and answers of sessions. It may pass all of this on to the company behind it.") +
           row("From Codex and Hermes", "Your tasks, the files they read and the results go to the company that runs the model. Codex also reports its use to OpenAI unless that is switched off."),
       ) +
       section(
         "Is kept here",
-        "",
+        "Voice Broker doesn't encrypt these files. Whoever can open your folders can read them.",
         where.places
           .map((p) => {
             const [name, holds] = PLACES[p.id];
@@ -595,6 +597,7 @@ function render(focus = true) {
   theme();
   service();
   infoCount = 0;
+  const before = document.activeElement;
   document.body.classList.toggle("flow", !!flow);
   $("nav").innerHTML = flow
     ? ""
@@ -605,7 +608,11 @@ function render(focus = true) {
   $("#main").innerHTML = flow ? stepper() + flowScreens[flow]() : pages[page]();
   document.title = (flow ? STEPS[flow] : nav[page]) + " | Voice Broker";
   saveBar();
-  if (focus) $("h1")?.focus({ preventScroll: true });
+  // A button that is gone must not take the keyboard's place with it: the same one again, or else the heading.
+  if (focus || (before !== document.body && (!before?.isConnected || before.closest("[hidden]")))) {
+    const same = !focus && (document.getElementById(before.id) || $(`#main [data-action="${before.dataset.action}"]`));
+    (same || $("h1"))?.focus({ preventScroll: true });
+  }
 }
 function load(result) {
   s = result;
@@ -655,7 +662,7 @@ async function go(id) {
   window.scrollTo(0, 0);
   if (id === "where") {
     await loadWhere();
-    render(false);
+    if (page === "where" && !flow) render();
   }
 }
 async function step(id) {
@@ -711,6 +718,7 @@ async function act(id) {
     flow = null;
     page = "where";
     render(false);
+    $(".log pre").focus({ preventScroll: true });
     return $(".log").scrollIntoView();
   }
   if (id === "hide-log") {
