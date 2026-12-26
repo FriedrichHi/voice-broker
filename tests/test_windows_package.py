@@ -39,7 +39,7 @@ def broker(root):
     def hold():
         with ipc.owner(root):
             held.set()
-            while not ((root / "STOP").exists() and obeys.is_set()):
+            while not (ipc.Off(root).exists() and obeys.is_set()):
                 time.sleep(.01)
     thread = threading.Thread(target=hold)
     thread.start()
@@ -140,6 +140,6 @@ def test_only_the_installer_counts_as_installed():
 
 def test_quit_keeps_a_stop_of_the_owner(root, broker):
     broker.clear()
-    ipc.ask_to_stop(root)
+    (root / "STOP").touch()
     threading.Timer(.3, broker.set).start()
-    assert leave(root) == desktop.STOPPED and ipc.stopped_by(root) == ""
+    assert leave(root) == desktop.STOPPED and (root / "STOP").exists() and not (root / "PAUSE").exists()

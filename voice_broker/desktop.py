@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import subprocess
 import sys
 import threading
@@ -285,14 +284,13 @@ def leave(root):
     if policy.sessions.working(managed):
         return WORKING
     if not ipc.let_go(root, 0):
-        mark = "pause " + secrets.token_hex(16)
-        if ipc.stopped_by(root) is None:             # the owner's own Stop stays what it is
-            ipc.ask_to_stop(root, mark)
-        gone = ipc.let_go(root, STOP_SECONDS)
-        if ipc.stopped_by(root) == mark:
-            (root / "STOP").unlink(missing_ok=True)
-        if not gone:
-            return STUCK
+        pause = ipc.Off(root).pause          # the owner's own Stop stays what it is
+        pause.touch()
+        try:
+            if not ipc.let_go(root, STOP_SECONDS):
+                return STUCK
+        finally:
+            pause.unlink(missing_ok=True)
         found = STOPPED
         if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
             return WORKING
