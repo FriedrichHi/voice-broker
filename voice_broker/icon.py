@@ -27,20 +27,25 @@ def colour(x, y):
     return next((c for c, *shape in SHAPES if holds(x, y, *shape)), GROUND)
 
 
-def png(size):
+def picture(wide, high, colour_at):
+    """A PNG. `colour_at` gets a point in pixels and returns a colour, or None for nothing there."""
     steps = [(n + .5) / LOOKS for n in range(LOOKS)]
     rows = bytearray()
-    for y in range(size):
+    for y in range(high):
         rows.append(0)
-        for x in range(size):
-            found = [c for a in steps for b in steps if (c := colour((x + a) * SIDE / size, (y + b) * SIDE / size))]
+        for x in range(wide):
+            found = [c for a in steps for b in steps if (c := colour_at(x + a, y + b))]
             rows += bytes(round(sum(part) / len(found)) for part in zip(*found)) if found else b"\0\0\0"
             rows.append(round(255 * len(found) / LOOKS ** 2))
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+
+
+def png(size):
+    return picture(size, size, lambda x, y: colour(x * SIDE / size, y * SIDE / size))
 
 
 def ico(size=128):

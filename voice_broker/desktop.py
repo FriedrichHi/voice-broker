@@ -19,6 +19,9 @@ from voice_broker.server import BoundedHTTPServer, decide_handler, listener_addr
 from voice_broker.store import Store
 
 EMPTY_PROFILE = '{"format":1}\n'
+STOP_SECONDS = 10
+# What `quit` says to the installer, which can only read a number.
+WAS_OFF, STOPPED, WORKING, STUCK = 0, 10, 11, 12
 
 
 def location():
@@ -211,8 +214,34 @@ def open_app(root):
         return 1
 
 
+def leave(root):
+    """Stop the broker so that its files can be replaced or removed, but never under an agent's hands.
+    Unlike after `stop`, it can be started again without `enable`."""
+    if not root.is_dir():
+        return WAS_OFF
+    check(root)
+    managed, stop, found = root / "managed", root / "STOP", WAS_OFF
+    if policy.sessions.working(managed):
+        return WORKING
+    if not ipc.let_go(root, 0):
+        before = stop.exists()
+        stop.touch()
+        if not ipc.let_go(root, STOP_SECONDS):
+            return STUCK
+        if not before:
+            stop.unlink(missing_ok=True)
+        found = STOPPED
+        if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
+            return WORKING
+    for link in root.glob("open-*.html"):            # the way into a settings page that ends as well
+        link.unlink(missing_ok=True)
+    return found
+
+
 def run(args):
     root, cmd = args.profile, args.command
+    if cmd == "quit":
+        return leave(root)
     if cmd == "open":
         return open_app(root)
     if cmd == "icon":
@@ -288,7 +317,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=location())
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("open", "init", "serve", "mcp", "clients", "doctor", "stop", "enable", "enrol", "devices"):
+    for name in ("open", "init", "serve", "mcp", "clients", "doctor", "stop", "enable", "quit", "enrol", "devices"):
         sub.add_parser(name)
     sub.add_parser("settings").add_argument("--no-browser", action="store_true")
     sub.add_parser("remove").add_argument("id")

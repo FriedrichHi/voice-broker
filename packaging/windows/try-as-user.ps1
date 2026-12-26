@@ -1,0 +1,85 @@
+# Runs as an ordinary user on GitHub's Windows machine, started by try.ps1. Never on a computer in use:
+# it installs, updates and removes Voice Broker, and makes up a profile.
+param([Parameter(Mandatory)][string]$Setup)
+$ErrorActionPreference = 'Stop'
+$app = Join-Path $env:LOCALAPPDATA 'Programs\Voice Broker'
+$python = Join-Path $app 'python\python.exe'
+$pythonw = Join-Path $app 'python\pythonw.exe'
+$settings = Join-Path $env:LOCALAPPDATA 'VoiceBroker'
+$icon = Join-Path ([Environment]::GetFolderPath('Programs')) 'Voice Broker.lnk'
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$old = Join-Path $env:LOCALAPPDATA 'VoiceBrokerRuntime'
+
+function Assert([bool]$Fine, [string]$What) { if ($Fine) { "ok    $What" } else { throw "FAILED: $What" } }
+function Install {
+    $log = Join-Path $env:TEMP 'setup.log'
+    $p = Start-Process -FilePath $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -Wait -PassThru
+    if ($p.ExitCode) { Get-Content $log | Select-Object -Last 15 | Out-Host }
+    return $p.ExitCode
+}
+function Running { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$app\*" }) }
+function Wait-For([scriptblock]$Test, [int]$Seconds = 40) {
+    for ($i = 0; $i -lt $Seconds * 2; $i++) { if (& $Test) { return $true }; Start-Sleep -Milliseconds 500 }
+    return $false
+}
+function Test-Broker {
+    $ErrorActionPreference = 'Continue'
+    & $python -I -m voice_broker.desktop doctor 2>$null | Out-Null
+    return $LASTEXITCODE -eq 0
+}
+function Entry { (Get-ItemProperty -Path $run -ErrorAction SilentlyContinue).VoiceBroker }
+
+$me = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+Assert (!$me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'this is an ordinary user'
+New-Item -ItemType Directory -Path $old | Out-Null
+Set-Content (Join-Path $old 'mine.txt') 'from the source code'
+
+Assert ((Install) -eq 0) 'installs without showing anything'
+Assert ((Test-Path $python) -and (Test-Path $icon)) 'the program and its icon in the Start menu are there'
+Assert (!(Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Voice Broker.lnk'))) 'no icon on the desktop unless chosen'
+Assert (!(Running) -and !(Entry) -and !(Test-Path $settings)) 'nothing runs, nothing starts by itself, no settings yet'
+$listed = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1'
+Assert ($listed.DisplayName -eq 'Voice Broker' -and $listed.DisplayVersion -match '^\d+\.\d+\.\d+\.\d+$') "Windows lists it as $($listed.DisplayName) $($listed.DisplayVersion)"
+
+& $python -I -c "import voice_broker.server, voice_broker.dashboard, voice_broker.mcp_adapter, win32api, webauthn, segno, ssl, sqlite3"
+Assert ($LASTEXITCODE -eq 0) 'every part loads with the Python it brings'
+& $python -I -c "import sys; from voice_broker import dashboard as d; sys.exit(not (d.installed() and d.older()))"
+Assert ($LASTEXITCODE -eq 0) 'it knows that it was installed, and sees the older installation'
+& $python -I -m voice_broker.desktop init
+Assert ($LASTEXITCODE -eq 0) 'makes a private profile'
+$before = (Get-FileHash (Join-Path $settings 'desktop.json')).Hash
+
+Start-Process $pythonw -ArgumentList '-I -m voice_broker.desktop serve'
+Assert (Wait-For { Test-Broker }) 'the broker runs and answers'
+& $python -I -c "from voice_broker import autostart as a; a.switch(True)"
+Assert ((Entry) -eq "`"$pythonw`" -I -m voice_broker.desktop serve") 'start with Windows can be switched on'
+
+# An assistant that is connected keeps files of the program open.
+$info = New-Object Diagnostics.ProcessStartInfo $python, '-I -m voice_broker.desktop mcp'
+$info.UseShellExecute = $false; $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true
+$assistant = [Diagnostics.Process]::Start($info)
+$assistant.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"try","version":"1"}}}')
+$answer = $assistant.StandardOutput.ReadLineAsync()
+Assert ($answer.Wait(40000) -and $answer.Result -match '"serverInfo"') 'an assistant gets an answer'
+
+# While an agent works, nothing may be replaced or removed.
+$turn = Start-Process $python -ArgumentList '-I', '-c', "`"import time; from pathlib import Path; from voice_broker.workers import managed_sessions as m; m.STATE=Path(r'$settings')/'managed'; m.STATE.mkdir(exist_ok=True); c=m.lease('try'); c.__enter__(); time.sleep(600)`"" -PassThru -WindowStyle Hidden
+Assert (Wait-For { Test-Path (Join-Path $settings 'managed\turn-try.lock') }) 'an agent works'
+Start-Sleep 1
+Assert ((Install) -ne 0) 'an update refuses while an agent works'
+Assert ((Test-Broker) -and !$turn.HasExited -and !$assistant.HasExited) 'and leaves everything running'
+Stop-Process -Id $turn.Id
+Start-Sleep 1
+
+Assert ((Install) -eq 0) 'an update over the running version works'
+Assert (Wait-For { Test-Broker }) 'the broker runs again afterwards'
+Assert ($assistant.WaitForExit(5000)) 'the old connection of the assistant is closed'
+Assert ((Get-FileHash (Join-Path $settings 'desktop.json')).Hash -eq $before) 'the settings are the same'
+Assert ([bool](Entry)) 'start with Windows stays on'
+
+Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+Assert (Wait-For { !(Test-Path $app) }) 'removing takes the whole program folder away'
+Assert (!(Test-Path $icon) -and !(Entry) -and !(Running)) 'and the icon, the start entry and everything that ran'
+Assert ((Get-FileHash (Join-Path $settings 'desktop.json')).Hash -eq $before) 'the settings stay'
+Assert ((Get-Content (Join-Path $old 'mine.txt')) -eq 'from the source code') 'the older installation was never touched'
+'ALL DONE'

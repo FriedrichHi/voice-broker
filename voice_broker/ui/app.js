@@ -266,6 +266,7 @@ ${row("A coding agent and Git", `Codex or Hermes, and a project folder that uses
 ${row("Your phone with the ntfy app", "ntfy is a free app that shows notifications from a server you choose.")}
 ${row("An ntfy server with a login", "It has to keep strangers out. If you don't have one, the guide shows how to run your own.")}
 ${row("A private web address for this computer", "So that your phone can open the page where you approve. Tailscale is one way to get one.")}
+${s.older ? row("An earlier installation is still here", "It came from the source code and isn't needed any more. What runs and where says how to remove it.") : ""}
 <p>The phone part takes the longest if you start from nothing. You can stop at any point and go on later.</p></section>
 ${controls(button("step-choose", "Set it up", "primary"), button("skip", "Look around first"))}`,
   choose: () => {
@@ -396,6 +397,7 @@ const pages = {
     const todo = s.phone
       ? [connected || ["Tell your assistant about Voice Broker", "Copy a few lines into its settings file.", link("agents", "Show me")]].filter(Array.isArray)
       : [["Connect your phone", "Until then your assistant can only ask whether Voice Broker is there.", button("step-welcome", "Set it up", "primary")]];
+    if (s.older) todo.push(["Remove the earlier installation", "The one from the source code is still on this computer. It isn't needed any more.", link("where", "Show me how")]);
     return (
       title({ Running: "Voice Broker is running", Stopped: "Voice Broker is stopped", "Not running": "Voice Broker isn't running" }[head] || esc(head), esc(sub)) +
       bridge() +
@@ -519,7 +521,7 @@ const pages = {
           })
           .join("") + (log !== null ? `<div class="log"><h3>Log since the last start</h3><pre tabindex="0">${esc(log || "Empty. That is a good sign.")}</pre>${controls(button("copy-log", "Copy"), button("hide-log", "Close"))}<p>It may contain folder names. Read it before you send it to somebody.</p></div>` : ""),
       ) +
-      section("Removing it", "", "<p>Stop Voice Broker and switch off starting with this computer. Then remove the program. Your settings and records stay in the first folder above until you delete it yourself.</p>")
+      section("Removing it", "", `<p>${s.installed ? "Open Windows' settings, then Apps, Installed apps, Voice Broker, Uninstall. That also stops it and switches off starting with this computer." : "Stop Voice Broker and switch off starting with this computer. Then remove the program."} Your settings and records stay in the first folder above until you delete it yourself.</p>`)
     );
   },
   transfer() {
@@ -543,7 +545,7 @@ const pages = {
     );
   },
   help() {
-    const terminal = { win32: ".\\desktop\\Windows.ps1", darwin: "bash desktop/macOS.command" }[s.platform];
+    const terminal = !s.installed && { win32: ".\\desktop\\Windows.ps1", darwin: "bash desktop/macOS.command" }[s.platform];
     return (
       title("Help", "The usual hurdles, and a report you can send.") +
       section(

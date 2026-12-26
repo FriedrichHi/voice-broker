@@ -22,6 +22,7 @@ import segno
 
 from voice_broker import autostart, desktop, desktop_ipc as ipc, desktop_policy as policy, workflow
 from voice_broker.notify import _NoRedirect
+from voice_broker.desktop import STOP_SECONDS
 from voice_broker.problems import Problem, UNCHANGED
 from voice_broker.server import BoundedHTTPServer
 
@@ -33,7 +34,6 @@ TTL = 1800
 MAX_SETTINGS_BYTES = 32768
 CODE_SECONDS, CODE_TRIES, CODE_PAUSE = 300, 5, 30
 START_SECONDS = 20          # a slow computer may need a while to load the program
-STOP_SECONDS = 10
 LOG = "broker.log"          # what the running broker says; written anew at every start
 LOG_SHOWN = 20000
 NOT_SAVED = "No code was sent and nothing was saved."
@@ -84,7 +84,7 @@ def state(root):
     prefs = workflow.load(root)
     return dict(**status(root), backup=(root / "previous-workflow.json").is_file(), schema=workflow.FIELDS, presets=workflow.PRESETS,
                 portable=list(workflow.PORTABLE), prefs=prefs, revision=revision(prefs),
-                platform=sys.platform, clients=desktop.client_config(root).split("\n\n"),
+                platform=sys.platform, installed=installed(), older=str(older() or ""), clients=desktop.client_config(root).split("\n\n"),
                 available={n: available(n) for n in ("git", "codex", "hermes")},
                 agents=sorted(set(settings.get("tools", {})) - {"git"}),
                 missing=sorted(n for n, path in settings.get("tools", {}).items() if not usable(path)),
@@ -243,6 +243,19 @@ def size(path):
         return None
 
 
+def installed():
+    """Whether Windows' own list of installed apps can remove this: the installer puts its remover beside Python."""
+    return os.name == "nt" and (Path(sys.prefix).parent / "unins000.exe").is_file()
+
+
+def older():
+    """An installation from the source code beside this one. The installer leaves it alone, so the page has to say it's there."""
+    if os.name != "nt" or "LOCALAPPDATA" not in os.environ:
+        return None
+    path = Path(os.environ["LOCALAPPDATA"]) / "VoiceBrokerRuntime"
+    return path if path.is_dir() and path.resolve() != Path(sys.prefix).resolve() else None
+
+
 def places(root):
     """Everything Voice Broker keeps on this computer. The ids are what `reveal` accepts."""
     found = json.loads((root / "desktop.json").read_bytes())
@@ -250,6 +263,8 @@ def places(root):
             ("sessions", root / "managed", None), ("log", root / LOG, True), ("program", Path(sys.prefix), None)]
     if found.get("workspace"):
         rows.append(("workspace", Path(found["workspace"]), None))
+    if older():
+        rows.append(("older", older(), None))
     return [dict(id=name, path=str(path), there=path.exists(), size=size(path) if is_file else None)
             for name, path, is_file in rows]
 
@@ -430,13 +445,7 @@ class Panel:
             start(root)
         elif op == "stop":
             (root / "STOP").touch()
-            until = time.monotonic() + STOP_SECONDS
-            while time.monotonic() < until:          # gone only when it has let go of its lock
-                try:
-                    with ipc.owner(root):
-                        break
-                except ipc.Running:
-                    time.sleep(.1)
+            ipc.let_go(root, STOP_SECONDS)           # gone only when it has let go of its lock
         elif op == "enrol":
             desktop.run(SimpleNamespace(profile=root, command="enrol"))
         elif op in ("tap", "verify", "close"):

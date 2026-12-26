@@ -33,6 +33,19 @@ def owner(root: Path):
         yield
 
 
+def let_go(root, seconds):
+    """Wait until no broker holds the lock any more. False if one still does."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            with owner(root):
+                return True
+        except Running:
+            if time.monotonic() >= until:
+                return False
+            time.sleep(.1)
+
+
 def connect(root):
     return sqlite3.connect(root / "inbox.db", timeout=1, isolation_level=None)
 

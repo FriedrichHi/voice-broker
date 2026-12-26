@@ -175,6 +175,15 @@ def overview(state):
     ]
 
 
+def working(state):
+    """Whether a turn runs there or is about to. What can't be read counts as one."""
+    try:
+        busy = any(s["status"] in BUSY for s in overview(state))
+    except sqlite3.Error:
+        return True
+    return busy or any(leased(path.stem.removeprefix("turn-"), state) is not False for path in state.glob("turn-*.lock"))
+
+
 # -- a turn's programs ---------------------------------------------------------------------------
 
 
