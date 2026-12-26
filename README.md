@@ -93,7 +93,7 @@ Then choose one:
 - It limits what an assistant can **ask for**. What an approved coding session then does inside its folder is up to that session and its sandbox.
 - Level A runs without asking, so what it prints can reach the assistant. In your own policy file, only put harmless things there.
 - Whoever can read your ntfy topic can approve level B requests. Use a private server with a login. [SECURITY.md](SECURITY.md) explains who can do what.
-- On Windows and macOS it does not protect you from a malicious program running under your own account.
+- The version with the settings page does not protect you from a malicious program running under your own account. That is true on Windows, macOS and Linux. The Linux service can keep the two apart, if you give it separate accounts.
 - Your computer has to be awake.
 - If a command runs out of time or the connection breaks, the broker says it doesn't know how it ended. Then look yourself.
 - Stopping the broker does not stop work that is already running. Interrupt or end the session for that.
