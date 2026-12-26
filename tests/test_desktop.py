@@ -250,6 +250,13 @@ def test_native_codex_sandbox():
         sessions.TOOLS = original
 
 
+def test_codex_sends_no_usage_reports(monkeypatch):
+    monkeypatch.setattr(sessions, "TOOLS", {"codex": sys.executable})
+    for thread in ("-", "0198c0de-0000-7000-8000-000000000001"):     # a new turn and a resumed one
+        argv = sessions.codex_command(thread, "/workspace")
+        assert argv[argv.index("analytics.enabled=false") - 1] == "-c"
+
+
 def test_private_profile_rejects_repo_inside_state(root):
     with pytest.raises(ValueError):
         policy.actions(["arbitrary"], root.as_posix())

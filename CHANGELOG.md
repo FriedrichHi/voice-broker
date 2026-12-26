@@ -12,6 +12,7 @@ The first public version. Earlier numbers were private previews.
 - A session whose worker crashed no longer stays busy for good. It shows as `lost` or `not-started`, and can be used or ended again. Nothing is repeated on its own.
 - Phone setup saves exactly what the confirmation page showed. Before, a folder changed in between was shown but not saved.
 - Behind an HTTPS proxy, all phone buttons use the phone's address. `listen` is new in the policy file for this. A policy that would send the phone to a loopback address, or to something that isn't a whole address, is refused.
+- Codex sends no usage reports from sessions started here. Before, switching them off in Codex' own settings had no effect in these sessions.
 - An older answer is labelled as older when the last turn failed, was stopped or is still running.
 - An agent that is switched off may be missing without keeping the broker from starting.
 - The output of a turn and long histories are read within fixed limits.
