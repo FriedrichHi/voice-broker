@@ -1,0 +1,5 @@
+include README.md SECURITY.md NOTICE.md LICENSE CONTRIBUTING.md CHANGELOG.md
+recursive-include docs *.md *.svg
+recursive-include examples *.toml
+recursive-include desktop *.ps1 *.command
+recursive-include tests *.py *.sh

@@ -1,0 +1,62 @@
+name: Checks
+# While the repository is private these jobs are skipped on push, so they use no minutes. Start them by
+# hand if needed. Once it is public they run by themselves.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: '3.12' }
+          - { os: ubuntu-latest, python: '3.13' }
+          - { os: ubuntu-latest, python: '3.14' }
+          - { os: windows-latest, python: '3.13' }
+          - { os: windows-latest, python: '3.14' }
+          - { os: macos-latest, python: '3.13' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install ".[test]"
+      - if: runner.os == 'Linux'
+        run: python -m pytest -q
+      - if: runner.os != 'Linux'
+        run: python -m pytest -q tests/test_desktop.py tests/test_dashboard.py tests/test_release.py tests/test_lifecycle.py
+      - if: runner.os == 'macOS'
+        run: bash -n desktop/macOS.command
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path desktop/Windows.ps1).Path, [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { throw $errors }
+
+  package:
+    # What people install, not what lies in the checkout: build, install elsewhere, use it there.
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: bash tests/package_check.sh

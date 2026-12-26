@@ -1,0 +1,19 @@
+# Run behind your own private HTTPS reverse proxy. See docs/setup-ui.md first.
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4
+    command: ["serve"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8085:80"
+    environment:
+      NTFY_BASE_URL: "${NTFY_BASE_URL:?Set your private HTTPS origin}"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_ENABLE_SIGNUP: "false"
+      NTFY_CACHE_DURATION: "15m"
+    volumes:
+      - messages:/var/lib/ntfy
+volumes:
+  messages: {}

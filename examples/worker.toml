@@ -1,0 +1,137 @@
+# Linux. Optional SSH worker. Read docs/workers.md before use.
+[broker]
+ssh_key = "/etc/voice-broker/worker_key"
+known_hosts = "/etc/voice-broker/known_hosts"
+# approval_url is what the phone opens: your private HTTPS address, served by your own proxy.
+# listen is where this machine waits for that proxy. Without a proxy, leave listen out and give
+# approval_url a plain http://host:port that the phone can reach on a private network.
+approval_url = "https://phone.example.org"
+listen = "http://127.0.0.1:8790"
+approval_seconds = 180
+max_pending = 3
+max_per_hour = 20
+
+[ntfy]
+url = "http://127.0.0.1:8085"
+topic = "replace-with-private-topic"
+token_file = "/etc/voice-broker/ntfy-token"
+
+
+[hosts.worker]
+address = "worker.example.org"
+user = "worker"
+path = "/home/worker/.local/bin:/usr/local/bin:/usr/bin:/bin"
+
+[actions."worker.codex_sessions"]
+tier = "A"
+host = "worker"
+description = "codex sessions in the dedicated worker repository"
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-list"]
+
+[actions."worker.start_codex_session"]
+tier = "B"
+host = "worker"
+description = "start codex session in the dedicated worker repository"
+params = { name = "session", text = "text" }
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-start", "/home/worker/workspace", "{name}", "{text}"]
+
+[actions."worker.message_codex_session"]
+tier = "B"
+host = "worker"
+description = "message codex session in the dedicated worker repository"
+params = { session = "session", text = "text" }
+resolve = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-resolve", "{session}", "message"]
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-message", "{resolved}", "{text}"]
+
+[actions."worker.read_codex_answer"]
+tier = "A"
+host = "worker"
+description = "read codex answer in the dedicated worker repository"
+params = { session = "session", part = "number" }
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-answer", "{session}", "{part}"]
+
+[actions."worker.read_codex_transcript"]
+tier = "A"
+host = "worker"
+description = "read codex transcript in the dedicated worker repository"
+params = { session = "session", part = "number" }
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-transcript", "{session}", "{part}"]
+
+[actions."worker.interrupt_codex_session"]
+tier = "B"
+host = "worker"
+description = "interrupt codex session in the dedicated worker repository"
+params = { session = "session" }
+resolve = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-resolve", "{session}", "interrupt"]
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-interrupt", "{resolved}"]
+
+[actions."worker.end_codex_session"]
+tier = "B"
+host = "worker"
+description = "end codex session in the dedicated worker repository"
+params = { session = "session" }
+resolve = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-resolve", "{session}", "end"]
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "codex-end", "{resolved}"]
+
+[actions."worker.hermes_sessions"]
+tier = "A"
+host = "worker"
+description = "hermes sessions in the dedicated worker repository"
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-list"]
+
+[actions."worker.start_hermes_session"]
+tier = "B"
+host = "worker"
+description = "start hermes session in the dedicated worker repository"
+params = { name = "session", text = "text" }
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-start", "/home/worker/workspace", "{name}", "{text}"]
+
+[actions."worker.message_hermes_session"]
+tier = "B"
+host = "worker"
+description = "message hermes session in the dedicated worker repository"
+params = { session = "session", text = "text" }
+resolve = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-resolve", "{session}", "message"]
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-message", "{resolved}", "{text}"]
+
+[actions."worker.read_hermes_answer"]
+tier = "A"
+host = "worker"
+description = "read hermes answer in the dedicated worker repository"
+params = { session = "session", part = "number" }
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-answer", "{session}", "{part}"]
+
+[actions."worker.read_hermes_transcript"]
+tier = "A"
+host = "worker"
+description = "read hermes transcript in the dedicated worker repository"
+params = { session = "session", part = "number" }
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-transcript", "{session}", "{part}"]
+
+[actions."worker.interrupt_hermes_session"]
+tier = "B"
+host = "worker"
+description = "interrupt hermes session in the dedicated worker repository"
+params = { session = "session" }
+resolve = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-resolve", "{session}", "interrupt"]
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-interrupt", "{resolved}"]
+
+[actions."worker.end_hermes_session"]
+tier = "B"
+host = "worker"
+description = "end hermes session in the dedicated worker repository"
+params = { session = "session" }
+resolve = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-resolve", "{session}", "end"]
+argv = ["/usr/bin/python3", "-IB", "/opt/voice-workers/managed_sessions.py", "hermes-end", "{resolved}"]
+
+[actions."worker.window"]
+tier = "B"
+params = { minutes = "minutes", sessions = "sessions" }
+max_minutes = 120
+description = "Allow managed starts, follow-ups and ends"
+window = ["worker.start_codex_session", "worker.message_codex_session", "worker.end_codex_session", "worker.start_hermes_session", "worker.message_hermes_session", "worker.end_hermes_session"]
+
+[actions."worker.stop"]
+tier = "A"
+internal = "stop_windows"
+description = "Close session windows"

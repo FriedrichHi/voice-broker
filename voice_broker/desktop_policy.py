@@ -1,0 +1,180 @@
+"""Fixed desktop catalogue. The owner picks a repository and agents, never command templates."""
+
+from contextlib import closing
+from dataclasses import replace
+import hashlib
+import json
+import os
+import platform
+from pathlib import Path
+import re
+import shutil
+import time
+from urllib.parse import urlsplit
+
+from voice_broker import config, workflow
+from voice_broker.runner import Result
+from voice_broker.workers import managed_sessions as sessions
+
+
+LISTEN = "http://127.0.0.1:8790"  # the only address the phone proxy forwards to
+
+
+def origin(value):
+    if not isinstance(value, str) or not value.startswith("https://"):
+        raise ValueError("Use an HTTPS address like https://phone.example.org")
+    try:
+        return config.phone_origin(value)
+    except config.ConfigError as exc:
+        raise ValueError(f"Check the address: {exc}") from None
+
+
+def npm_codex(wrapper, machine):
+    """Locate a Windows npm binary without reading or executing the .cmd file."""
+    shim = Path(wrapper)
+    if not shim.is_absolute() or shim.name.lower() != "codex.cmd" or not shim.is_file():
+        return None
+    target = {"amd64": ("x64", "x86_64"), "x86_64": ("x64", "x86_64"),
+              "arm64": ("arm64", "aarch64")}.get(machine.lower())
+    if not target:
+        return None
+    package = shim.parent / "node_modules/@openai/codex"
+    if not (package / "bin/codex.js").is_file():
+        return None
+    name = "codex-win32-" + target[0]
+    for base in (package / "node_modules/@openai" / name, package.parent / name, package):
+        path = base / "vendor" / (target[1] + "-pc-windows-msvc") / "bin/codex.exe"
+        if path.is_file() and path.resolve(strict=True) == path and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+def discover(name):
+    exe = shutil.which(name + ".exe" if os.name == "nt" else name)
+    if os.name == "nt" and name == "codex" and not exe:
+        wrapper = shutil.which("codex.cmd")
+        if wrapper:
+            exe = npm_codex(wrapper, platform.machine())
+    if not exe or not Path(exe).is_absolute():
+        raise ValueError(f"Cannot locate native {name} on PATH")
+    return str(Path(exe).absolute())
+
+
+def check_tools(tools, agents=None):
+    """Check the programs that will be used: Git and the given agents (all configured ones by default)."""
+    if not tools.keys() <= {"git", "codex", "hermes"} or "git" not in tools or len(tools) < 2:
+        raise ValueError("Choose Codex or Hermes and provide Git")
+    if agents is not None:
+        tools = {name: tools[name] for name in {"git", *agents}}
+    for name, location in tools.items():
+        path = Path(location)
+        if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
+            raise ValueError(f"Check the installed {name} executable")
+        if os.name == "nt" and (path.suffix.lower() != ".exe" or len(path.drive) != 2):
+            raise ValueError("Use local native executables on Windows")
+
+
+def actions(agents, workspace):
+    table = {"desktop.status": dict(tier="A", argv=["health"], description="Check the local broker")}
+    if not agents:
+        return table
+    covered = []
+    for agent in sorted(agents):
+        if agent not in ("codex", "hermes"):
+            raise ValueError("Unknown desktop agent")
+
+        def add(name, tier, cmd, args=(), params=None, resolve=None):
+            key = "worker." + name.format(agent)
+            action = dict(tier=tier, argv=[agent + "-" + cmd, *args], params=params or {},
+                          description=f"{cmd} {agent} in {workspace}")
+            if resolve:
+                action["resolve"] = [agent + "-resolve", "{session}", resolve]
+            if cmd in ("start", "end", "message"):
+                covered.append(key)
+            table[key] = action
+
+        add("{}_sessions", "A", "list")
+        add("start_{}_session", "B", "start", [workspace, "{name}", "{text}"],
+            {"name": "session", "text": "text"})
+        add("message_{}_session", "B", "message", ["{resolved}", "{text}"],
+            {"session": "session", "text": "text"}, "message")
+        add("end_{}_session", "B", "end", ["{resolved}"], {"session": "session"}, "end")
+        add("interrupt_{}_session", "B", "interrupt", ["{resolved}"], {"session": "session"}, "interrupt")
+        for part in ("answer", "transcript"):
+            add("read_{}_" + part, "A", part, ["{session}", "{part}"],
+                {"session": "session", "part": "number"})
+    table["worker.window"] = dict(tier="B", params={"minutes": "minutes", "sessions": "sessions"},
+                                  max_minutes=120, window=covered,
+                                  description="Allow managed starts, follow-ups and ends")
+    table["worker.stop"] = dict(tier="A", internal="stop_windows", description="Close session windows")
+    table["desktop.verify"] = dict(tier="C", argv=["verify"], description="Test the phone passkey")
+    return table
+
+
+def load(root):
+    raw = (root / "desktop.json").read_bytes()
+    settings = json.loads(raw)
+    prefs = workflow.load(root)
+    if settings.get("format") != 1:
+        raise ValueError("Unrecognized desktop profile")
+    token = root / "ntfy-token"
+    phone = settings.get("phone")
+    agents, workspace = set(), ""
+    if phone:
+        url, ntfy = origin(phone["approval"]), origin(phone["ntfy"])
+        topic = phone["topic"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic) or not token.is_file():
+            raise ValueError("Invalid phone settings")
+        agents = {a for a in settings["tools"] if a != "git" and prefs[a]}
+        # An agent that is switched off may be missing without keeping the other one from starting.
+        check_tools(settings["tools"], agents)
+        repo = Path(settings["workspace"])
+        if repo == root or repo in root.parents or root in repo.parents:
+            raise ValueError("Keep the repository separate from the desktop profile")
+        sessions.configure(root, repo, {n: p for n, p in settings["tools"].items() if n in agents | {"git"}}, prefs)
+        workspace = sessions.validate_folder(repo.as_posix(), None).as_posix()
+        if not workspace.isprintable() or "|" in workspace or len(workspace) > 400:
+            raise ValueError("The repository path cannot be represented safely")
+    else:
+        url = ntfy = "https://offline.invalid"
+        topic = "disabled"
+    table = actions(agents, workspace)
+    if phone:
+        table["desktop.check"] = dict(tier="B", argv=["check"], description="Test a phone tap")
+        table["desktop.verify"] = dict(tier="C", argv=["verify"], description="Test the phone passkey")
+    if "worker.window" in table:
+        if prefs["ceiling"]:
+            table["worker.window"]["max_minutes"] = prefs["ceiling"]
+        else:
+            del table["worker.window"]
+    data = {
+        "broker": dict(ssh_key="unused", known_hosts="unused", approval_url=url, listen=LISTEN,
+                       approval_seconds=prefs["expiry"] * 60, max_per_hour=prefs["limit"],
+                       passkey_url=url if phone else "", rp_id=urlsplit(url).hostname if phone else ""),
+        "ntfy": dict(url=ntfy, topic=topic, token_file=str(token),
+                     in_window_priority=prefs["priority"]),
+        "nudge": dict(enabled=prefs["nudge"], every_minutes=prefs["cadence"],
+                      max_count=prefs["reminders"], combine_waiting=prefs["combine"]),
+        "escalation": dict(quiet_hours=prefs["quiet"], after_minutes=[]),
+        "actions": table,
+    }
+    version = hashlib.sha256(raw + json.dumps(prefs, sort_keys=True).encode()).hexdigest()[:16]
+    return replace(config.parse(data, version), named_windows_only=prefs["namesOnly"])
+
+
+class DesktopRunner:
+    """Only direct calls into the bounded worker dispatcher. No shell or general subprocess."""
+    def run(self, argv, timeout, cap, stdin=None):
+        start = time.monotonic()
+        if argv == ["check"]:
+            return Result(0, "Phone tap verified", 0, False)
+        if argv in (["health"], ["verify"]):
+            return Result(0, "Desktop broker ready" if argv == ["health"] else "Passkey verified", 0, False)
+        try:
+            if stdin is not None or argv[0].partition("-")[0] not in sessions.TOOLS:
+                raise ValueError
+            with closing(sessions.database()) as db:
+                answer = sessions.dispatch(db, argv, lambda value: sessions.validate_folder(value, None))
+            return Result(0, answer[:cap], time.monotonic() - start, len(answer) > cap)
+        except (ValueError, KeyError, OSError):
+            return Result(2, "Check the selected repository, agent and session state.", 0, False)

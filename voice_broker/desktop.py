@@ -1,0 +1,253 @@
+"""Per-user desktop broker and stdio client for Windows and macOS."""
+import argparse
+from functools import partial
+from getpass import getpass
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import threading
+
+from voice_broker import desktop_ipc as ipc, desktop_policy as policy, workflow
+from voice_broker.audit import Audit
+from voice_broker.core import Broker
+from voice_broker.notify import NtfyNotifier, send_link
+from voice_broker.passkey import Passkeys
+from voice_broker.server import BoundedHTTPServer, decide_handler, listener_address, start_escalator
+from voice_broker.store import Store
+
+
+def location():
+    if os.name == "nt":
+        return Path(os.environ["LOCALAPPDATA"]) / "VoiceBroker"
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/VoiceBroker"
+    return Path.home() / ".local/share/voice-broker-desktop"
+
+
+def check(root):
+    if (not root.is_absolute() or root.resolve(strict=True) != root or root.is_symlink()
+            or root.is_junction() or not root.is_dir()):
+        raise ValueError("Choose a local profile directory without links")
+    if os.name == "nt":
+        if sys.version_info < (3, 13) or len(root.drive) != 2:
+            raise ValueError("Use Python 3.13 or newer with a local Windows user profile")
+    elif root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise ValueError("The profile must be private to this user")
+    for item in root.iterdir():
+        try:
+            linked = item.is_symlink() or item.is_junction() or (item.is_file() and item.stat().st_nlink != 1)
+        except FileNotFoundError:  # SQLite journals may disappear during a concurrent read.
+            continue
+        if linked:
+            raise ValueError("Linked profile files are not allowed")
+
+
+def initialize(root):
+    if os.name == "nt" and sys.version_info < (3, 13):
+        raise ValueError("Windows requires Python 3.13 or newer")
+    root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    check(root)
+    (root / "desktop.json").write_text('{"format":1}\n', encoding="utf-8")
+
+
+def require_standard_user():
+    if os.name == "nt":
+        import ctypes
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            raise ValueError("Use a non-elevated terminal")
+    elif os.geteuid() == 0:
+        raise ValueError("Run as a non-root desktop user")
+
+
+def configure(root, args, *, token=None, tools=None):
+    """`tools` are the programs the owner confirmed. Without them they are looked up now."""
+    require_standard_user()
+    with ipc.owner(root):
+        if json.loads((root / "desktop.json").read_bytes()) != {"format": 1}:
+            raise ValueError("Already configured. Refusing to replace an active profile.")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.topic):
+            raise ValueError("Invalid ntfy topic")
+        if tools is None:
+            tools = {name: policy.discover(name) for name in sorted(set(args.agent) | {"git"})}
+        policy.check_tools(tools)
+        repo = args.workspace.absolute()
+        if repo == root or repo in root.parents or root in repo.parents:
+            raise ValueError("Choose a separate Git checkout")
+        policy.sessions.configure(root, repo, tools)
+        policy.sessions.validate_folder(repo.as_posix(), None)
+        if not repo.as_posix().isprintable() or "|" in repo.as_posix() or len(repo.as_posix()) > 400:
+            raise ValueError("Unsupported repository path")
+        data = {"format": 1, "tools": tools, "workspace": repo.as_posix(),
+                "phone": {"approval": policy.origin(args.approval), "ntfy": policy.origin(args.ntfy),
+                          "topic": args.topic}}
+        # Preserve only the executable search directories, never a copy of the user's environment.
+        data["path"] = [p for p in os.get_exec_path() if Path(p).is_absolute()
+                        and Path(p).is_dir() and not Path(p).resolve().is_relative_to(repo)]
+        if token is None:
+            if not sys.stdin.isatty():
+                raise ValueError("Configure from an interactive terminal")
+            token = getpass("Private ntfy publish token (input hidden): ").strip()
+        if not token or not token.isascii() or not token.isprintable():
+            raise ValueError("Invalid publisher token")
+        settings = root / "desktop.json"
+        pending = root / "profile.new"
+        secret = root / "ntfy-token"
+        if pending.exists() or secret.exists():
+            raise ValueError("Incomplete setup. Inspect profile.new and ntfy-token before retrying.")
+        created = []
+        try:
+            with pending.open("x", encoding="utf-8") as file:
+                created.append(pending)
+                json.dump(data, file, indent=2)
+            with os.fdopen(os.open(secret, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+                           "w", encoding="utf-8") as file:
+                created.append(secret)
+                file.write(token)
+            pending.replace(settings)
+        except OSError:
+            for path in created:
+                path.unlink(missing_ok=True)
+            raise
+
+
+def phone_services(cfg, root):
+    notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url)
+    keys = Passkeys(root / "passkeys.db", cfg.rp_id, cfg.passkey_url) if cfg.rp_id else None
+    return notifier, keys
+
+
+def serve(root):
+    with ipc.owner(root):
+        if (root / "STOP").exists():
+            raise ValueError("Profile stopped. Use voice-desktop enable before starting.")
+        cfg = policy.load(root)
+        settings = json.loads((root / "desktop.json").read_bytes())
+        if cfg.rp_id:
+            require_standard_user()
+        if "path" in settings:
+            os.environ["PATH"] = os.pathsep.join(settings["path"])
+        notifier, keys = phone_services(cfg, root)
+        broker = Broker(lambda: cfg, Store(root / "broker.db"), policy.DesktopRunner(),
+                        notifier, Audit(root / "audit.jsonl"), root / "STOP", passkeys=keys,
+                        retention_seconds=workflow.load(root)["retention"] * 86400)
+        http = None
+        if keys is not None:
+            try:
+                http = BoundedHTTPServer(listener_address(cfg.listen), decide_handler(broker))
+            except OSError as exc:
+                raise RuntimeError("Cannot listen on 127.0.0.1 port 8790. Check for another broker.") from exc
+            threading.Thread(target=http.serve_forever, daemon=True).start()
+        stop = start_escalator(broker)
+        try:
+            print("Voice Broker ready. Press Ctrl+C to stop.", file=sys.stderr, flush=True)
+            ipc.serve(root, broker, stop)
+        finally:
+            stop.set()
+            if http:
+                http.shutdown()
+                http.server_close()
+
+
+def client_config(root):
+    exe = str(Path(sys.executable).absolute())
+    args = ["-I", "-m", "voice_broker.desktop", "--profile", str(root), "mcp"]
+    return (f'[mcp_servers.voice-broker]\ncommand = {json.dumps(exe, ensure_ascii=False)}\n'
+            f'args = {json.dumps(args, ensure_ascii=False)}\n\n'
+            f'mcp_servers:\n  voice-broker:\n    command: {json.dumps(exe, ensure_ascii=False)}\n'
+            f'    args: {json.dumps(args, ensure_ascii=False)}\n    trust: untrusted')
+
+
+def run(args):
+    root, cmd = args.profile, args.command
+    if cmd == "init":
+        initialize(root)
+        print(f"Private local profile created at {root}")
+        return
+    check(root)
+    if cmd == "settings":
+        from voice_broker.dashboard import open_panel
+        return open_panel(root, args.no_browser)
+    if cmd == "configure":
+        configure(root, args)
+        print("Phone and worker configured. Start the broker and enrol the phone.")
+    elif cmd == "serve":
+        serve(root)
+    elif cmd == "mcp":
+        from voice_broker import mcp_adapter
+        mcp_adapter.call = partial(ipc.call, root)
+        guidance = mcp_adapter.RULES + "\n" + workflow.instructions(workflow.load(root))
+        server = mcp_adapter.MCPServer("ops", instructions=guidance)
+        for func in (mcp_adapter.ops_list, mcp_adapter.ops_check):
+            server.tool(annotations=mcp_adapter.READ_ONLY)(func)
+        server.tool()(mcp_adapter.ops_run)
+        server.run()
+    elif cmd == "clients":
+        print(client_config(root))
+    elif cmd == "stop":
+        (root / "STOP").touch()
+        print("Stop requested. Running agent turns may continue.")
+    elif cmd == "enable":
+        with ipc.owner(root):
+            (root / "STOP").unlink(missing_ok=True)
+        print("Ready for the next start.")
+    elif cmd == "doctor":
+        cfg = policy.load(root)
+        print("Profile:", root)
+        print("Phone:", "configured" if cfg.rp_id else "off (status only)")
+        print("Actions:", len(cfg.actions))
+        result = ipc.call(root, {"op": "catalogue"}, timeout=2)
+        if not result.get("actions"):
+            raise ValueError("Broker offline or busy. Check STOP and voice-desktop serve.")
+        if {a["name"] for a in result["actions"]} != set(cfg.actions):
+            raise ValueError("Restart the broker to pick up the current profile")
+        print("Live catalogue OK")
+    elif cmd in ("devices", "remove"):
+        from voice_broker import enrol
+        cfg = policy.load(root)
+        if not cfg.rp_id:
+            raise ValueError("Configure the phone first")
+        notifier, keys = phone_services(cfg, root)
+        if cmd == "devices":
+            return enrol.show(keys)
+        require_standard_user()
+        return enrol.remove(keys, Audit(root / "audit.jsonl"), notifier, args.id)
+    elif cmd == "enrol":
+        require_standard_user()
+        cfg = policy.load(root)
+        if not cfg.rp_id or not ipc.call(root, {"op": "catalogue"}, timeout=2).get("actions"):
+            raise ValueError("Configure the phone and start the broker first")
+        notifier, keys = phone_services(cfg, root)
+        token = keys.new_enrolment()
+        send_link(notifier, "Add your passkey", "Open once on your phone within 15 minutes.",
+                  "Add passkey", f"{cfg.passkey_url}/enroll#{token}")
+        Audit(root / "audit.jsonl").write("enrolment_link_sent")
+        print("Check the private phone notification.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", type=Path, default=location())
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("init", "serve", "mcp", "clients", "doctor", "stop", "enable", "enrol", "devices"):
+        sub.add_parser(name)
+    sub.add_parser("settings").add_argument("--no-browser", action="store_true")
+    sub.add_parser("remove").add_argument("id")
+    setup = sub.add_parser("configure")
+    setup.add_argument("--workspace", type=Path, required=True)
+    setup.add_argument("--agent", action="append", choices=("codex", "hermes"), required=True)
+    for name in ("approval", "ntfy", "topic"):
+        setup.add_argument("--" + name, required=True)
+    try:
+        return run(parser.parse_args())
+    except KeyboardInterrupt:
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        # Never put request bodies, tokens, or terminal configuration in diagnostics.
+        print(str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

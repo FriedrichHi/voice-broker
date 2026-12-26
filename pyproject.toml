@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-broker"
+version = "0.1.0a7"
+description = "A phone approval broker for named operations requested over MCP"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "GPL-3.0-or-later"
+dependencies = ["mcp==2.3.0", "webauthn==3.0.1", "segno==1.6.6"]
+
+authors = [{ name = "Friedrich Hirler" }]
+license-files = ["LICENSE", "NOTICE.md"]
+keywords = ["mcp", "approval", "human-in-the-loop", "ntfy", "passkey", "webauthn", "coding-agents"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Security",
+]
+
+[project.urls]
+Repository = "https://github.com/FriedrichHi/voice-broker"
+Changes = "https://github.com/FriedrichHi/voice-broker/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+voice-broker = "voice_broker.server:main"
+voice-ops = "voice_broker.mcp_adapter:main"
+voice-passkey = "voice_broker.enrol:main"
+voice-demo = "voice_broker.demo:main"
+voice-desktop = "voice_broker.desktop:main"
+
+[tool.setuptools]
+packages = ["voice_broker", "voice_broker.ui", "voice_broker.workers"]
+
+[tool.setuptools.package-data]
+"voice_broker.ui" = ["*.html", "*.css", "*.js", "*.yaml"]

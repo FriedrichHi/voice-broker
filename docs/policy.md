@@ -1,0 +1,76 @@
+# How to write a policy
+
+You only need this for the Linux service. The desktop version on Windows, macOS and Linux has a [settings page](setup-ui.md) and a built-in list of actions, and doesn't read this file.
+
+The policy is one TOML file. An action that isn't in it doesn't exist for the assistant. The broker reads the file again for every request. Changing it closes all windows and voids every request that still waits. Settings of the notification itself need a restart.
+
+Start from [examples/broker.toml](../examples/broker.toml). For coding sessions there is [examples/worker.toml](../examples/worker.toml).
+
+## An action
+
+```toml
+[actions."web.restart"]
+tier = "B"
+host = "web"
+argv = ["/usr/bin/systemctl", "restart", "example.service"]
+description = "Restart the example website"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `tier` | `A` runs at once, `B` needs a tap, `C` a tap and a passkey |
+| `argv` | the command as a fixed list. On another machine every element is quoted for its login shell. On a Windows machine the first element is a `.ps1` script or a program, never a `.cmd` or `.bat` file |
+| `host` | a machine from `[hosts]`, reached over SSH. Without it the command runs where the broker runs |
+| `params` | values the assistant may fill in, each with a kind. `"{name}"` in `argv` stands for the whole element |
+| `description` | shown in the list. Its first sentence is what the phone shows |
+| `says`, `label` | better words for the phone, if the description isn't enough |
+| `resolve` | a command that only looks, and prints one line saying which session or process is meant. It runs before you are asked, so it must not change anything. The phone shows that line, and `argv` gets it as `"{resolved}"` |
+| `own_tap` | `true` means no window may ever cover this action |
+
+**Kinds of values:** `session`, `sessions`, `text`, `number`, `minutes`, `pid`, `folder`, `path`, `repo`, `pr`, `digest`. A value that doesn't fit is refused before your phone hears about it. Only `text` is free, up to 20,000 characters, and the phone marks every line of it. It may start with a dash, so if your program reads options, put `"--"` before `"{text}"`.
+
+## A window
+
+```toml
+[actions."demo.window"]
+tier = "B"
+params = { minutes = "minutes", sessions = "sessions" }
+window = ["demo.preview"]
+max_minutes = 30
+description = "Allow previews for a named session"
+```
+
+`window` lists the level B actions it covers. A request for more than `max_minutes` is refused. More than 120 minutes always takes a passkey and named sessions. The assistant can also ask for `all` sessions, and the phone then says so. A window lets 60 actions through unless you set `max_per_window`, then the phone is asked again, unless another open window covers the request.
+
+Give the assistant a way to stop:
+
+```toml
+[actions."demo.stop"]
+tier = "A"
+internal = "stop_windows"
+description = "Close all session windows"
+```
+
+## Addresses and limits
+
+| `[broker]` | Meaning |
+| --- | --- |
+| `approval_url` | what the phone opens, without a path. With a proxy: its HTTPS address. A loopback address is refused, because on the phone it would mean the phone |
+| `listen` | where this machine waits for that proxy, for example port 8790 on the loopback address |
+| `passkey_url`, `rp_id` | the same HTTPS address and its host name, needed for level C |
+| `approval_seconds` | how long a request waits for you |
+| `max_pending`, `max_per_hour` | how many requests may wait, and how many may ask you in an hour |
+| `max_instant_per_hour` | how many actions may run without asking, level A and inside windows together |
+| `max_per_window` | how many actions one window lets through |
+| `timeout_seconds`, `output_cap` | how long a command may run, and how much of its output is kept |
+
+`[ntfy]` holds the server, the topic and the path of the file with the token.
+
+`[nudge]` and `[escalation]` control reminders while a request waits, with quiet hours. Reminders never have buttons.
+
+## Rules of thumb
+
+- Level A only for things you wouldn't mind if anybody triggered them a hundred times, and whose output you wouldn't mind in a chat.
+- One action for one thing. "Deploy the staging site" is a good action, "run a script" isn't.
+- Interrupting stays out of windows, so it always gets your attention.
+- There is a `[free]` table for free-form commands. The examples leave it out, and you should too unless it is level C on a machine you can lose.

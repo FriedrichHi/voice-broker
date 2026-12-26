@@ -1,0 +1,45 @@
+# Linux. The only executables in this policy are printf and uptime.
+[broker]
+ssh_key = "/etc/voice-broker/unused"
+known_hosts = "/etc/voice-broker/unused_hosts"
+# approval_url is what the phone opens: your private HTTPS address, served by your own proxy.
+# listen is where this machine waits for that proxy. Without a proxy, leave listen out and give
+# approval_url a plain http://host:port that the phone can reach on a private network.
+approval_url = "https://phone.example.org"
+listen = "http://127.0.0.1:8790"
+approval_seconds = 180
+max_pending = 3
+max_per_hour = 20
+
+[ntfy]
+url = "http://127.0.0.1:8085"
+topic = "replace-with-private-topic"
+token_file = "/etc/voice-broker/ntfy-token"
+
+[actions."demo.uptime"]
+tier = "A"
+argv = ["/usr/bin/uptime"]
+description = "Read the broker host uptime"
+
+[actions."demo.preview"]
+tier = "B"
+params = { name = "session" }
+argv = ["/usr/bin/printf", "Preview for %s", "{name}"]
+description = "Print the session name without starting an agent"
+
+[actions."demo.window"]
+tier = "B"
+params = { minutes = "minutes", sessions = "sessions" }
+window = ["demo.preview"]
+max_minutes = 30
+description = "Allow previews for a named session"
+
+[actions."demo.stop"]
+tier = "A"
+internal = "stop_windows"
+description = "Close all session windows"
+
+[actions."demo.verify"]
+tier = "C"
+argv = ["/usr/bin/printf", "Passkey verified"]
+description = "Test passkey verification"
