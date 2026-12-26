@@ -751,6 +751,36 @@ dialog form {
   }
 }
 @media (max-width: 560px) {
+  header {
+    gap: 8px;
+    white-space: nowrap;
+  }
+  header button {
+    padding-inline: 12px;
+    font-size: 0.8125rem;
+  }
+  .wide {
+    display: none;
+  }
+  /* one line: the step you are at by name, the others as bars */
+  .steps {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .steps li {
+    flex: 1 1 0;
+  }
+  .steps li[aria-current] {
+    flex: 0 0 auto;
+  }
+  .steps li:not([aria-current]) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .setting,
   .facts,
   .place {
@@ -771,6 +801,11 @@ dialog form {
     font-size: 21px;
   }
   .bridge text:nth-of-type(2) {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  header svg {
     display: none;
   }
 }

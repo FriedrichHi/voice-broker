@@ -95,6 +95,7 @@ const HELP_BUTTONS = {
   reload: () => button("reload", "Load the current settings"),
   log: () => button("show-log", "Show the log"),
   cancel: () => button("cancel", "Start over"),
+  start: () => button("start", "Start again"),
 };
 function problemHtml(p) {
   const link = LINKS[(p.action || "").replace("get-", "")];
@@ -196,14 +197,14 @@ const dirty = () => s && Object.keys(draft).some((k) => draft[k] !== s.prefs[k])
 function bridge() {
   const on = s.online && !s.busy && !lost,
     unsure = s.busy || lost;
-  const label = unsure ? "The bridge is drawn open, because this page can't tell right now whether Voice Broker answers." : on ? "Your assistant can reach this computer, and your phone decides." : "The bridge is open: no assistant can reach this computer through Voice Broker.";
+  const label = unsure ? "The bridge is drawn open, because this page can't tell right now whether Voice Broker answers." : on ? "What you ask in a chat gets through once you approve it on your phone. Then a session runs on this computer." : "The bridge is open: no request gets through Voice Broker.";
   return `<svg class="bridge ${on ? "on" : ""}" viewBox="20 18 600 150" role="img" aria-label="${label}">
 <path class="cable" d="M34 112Q140 112 190 38Q320 128 450 38Q500 112 606 112"/>
 <path class="rope" d="M95 102V112M140 82V112M230 78V112M275 96V112M320 102V112M365 96V112M410 78V112M500 82V112M545 102V112"/>
 <path class="deck" d="${on ? "M20 118H620V126H20Z" : "M20 118H268L262 126H20ZM372 118H620V126H378Z"}"/>
 ${on ? "" : '<path class="leaf" d="M264 119L306 84M376 119L334 84"/>'}
 <path class="tower" d="M184 28h12v114h-12zM444 28h12v114h-12z"/>
-<text x="20" y="160">Your assistant</text><text x="320" y="160" text-anchor="middle">Your phone decides</text><text x="620" y="160" text-anchor="end">This computer</text></svg>`;
+<text x="20" y="160">You ask in a chat</text><text x="320" y="160" text-anchor="middle">You approve on your phone</text><text x="620" y="160" text-anchor="end">A session runs here</text></svg>`;
 }
 
 // -- settings ------------------------------------------------------------------------------------
@@ -272,8 +273,9 @@ function textField(key, label, line, more, extra = "") {
 const example = () => (s.platform === "win32" ? "C:\\Projects\\sample" : "/home/you/projects/sample");
 const flowScreens = {
   welcome: () =>
-    `<h1 tabindex="-1">Let your assistant work here. You decide on your phone.</h1>
-<p class="lead">Voice Broker lets an AI assistant start and guide coding sessions on this computer. Starting, messaging, ending or interrupting one needs your yes on your phone. What the agent does inside a session you allowed, it does without asking again.</p>
+    `<h1 tabindex="-1">Ask in a chat. Approve on your phone. It gets done here.</h1>
+<p class="lead">You ask in a chat you already use, today that can be Codex or Hermes. You approve on your phone. Then it runs as a coding session on this computer.</p>
+<p>These pages call that chat “your assistant”. Starting, messaging, ending or interrupting a session needs your yes. What the session then does, it does without asking again.</p>
 <div id="trouble"></div>${bridge()}
 <section><h2>What you need</h2><p>Four things. The first is looked up for you, the other three you get yourself. If words like server and Git are new to you, do this together with somebody who knows them.</p>
 ${row("A coding agent and Git", `Codex or Hermes on this computer. The ChatGPT app or website alone isn't enough. Git keeps track of changes in your project folder.`, s.available.git && (s.available.codex || s.available.hermes) ? mark("Found", "good") : mark("Not found yet", "bad"))}
@@ -317,7 +319,7 @@ ${controls(button("step-choose", "Back"), button("phone-done", "Next", "primary"
 <dt>Leaves this computer</dt><dd>Each request that needs your yes goes to your ntfy server and to your phone, with the text of the task. A long text is shortened there and complete on the approval page. Your tasks, the files that Codex or Hermes read and their answers go to the company that runs the model. Choose a folder without anything that must not go there.</dd>
 <dt>Who can approve</dt><dd>Everybody who can read the topic on your ntfy server. Allow only your phone to read it.</dd>
 <dt>Works while</dt><dd>This computer is switched on, awake and online.</dd>
-<dt>Starts by itself</dt><dd>${where?.autostart === "on" ? "Yes, because you switched it on." : "Not unless you switch it on."}</dd>
+<dt>Starts by itself</dt><dd>${STARTS.includes(where?.autostart) ? "Yes, that is switched on already." : where?.autostart === "off" ? "Not unless you switch it on." : "This page can't tell. Look under What runs and where."}</dd>
 <dt>Runs without asking you</dt><dd>Asking whether Voice Broker is there, listing sessions, reading their answers, and closing windows. Starting, messaging and ending take your tap, or a permission window: a time you allow with one tap, in which it need not ask each time. Interrupting always takes your tap.</dd></dl>
 ${progress()}
 ${busy ? (checks.at(-1)?.state === "running" ? "<p>The code is on its way.</p>" : controls(button("halt", "Stop checking"))) : controls(button("step-phone", "Back"), button("send", "Check and send a code", "primary"))}`;
@@ -334,7 +336,7 @@ ${progress()}${controls(button("cancel", "Start over"), button("pair", "Save and
   finish: () =>
     `<h1 tabindex="-1">${s.online ? "Set up, and running" : "Your setup is saved"}</h1><p class="lead">${s.online ? "The code reached your phone, and Voice Broker is running. Send a test below to see whether your phone also reaches this computer. It works while this computer is switched on, awake and online." : "The code reached your phone. Voice Broker isn't running yet."}</p><div id="trouble"></div>${bridge()}
 ${s.online ? "" : controls(button("start", "Start Voice Broker", "primary"))}
-<section><h2>One more step: tell your assistant</h2><p>Your assistant has to know that Voice Broker is there. Copy the text for the program you use into its settings file, then restart that program.</p>${clients()}</section>
+<section><h2>One more step: tell your assistant</h2><p>Your assistant is the chat you ask in. It has to know that Voice Broker is there. Copy the text for the program you use into its settings file, then restart that program.</p>${clients()}</section>
 <section><h2>Try it</h2>${row("Send a test request to your phone", "It does nothing, whether you approve it or not.", button("tap", "Send a test", "", !s.online))}${autostartRow()}</section>
 ${controls(button("flow-done", "Go to the overview", "primary"))}`,
 };
@@ -384,9 +386,11 @@ const stateLine = () =>
     ? ["Connection lost", "This page no longer knows whether Voice Broker runs. Open Voice Broker again from the Start menu, the app menu, or with its icon."]
     : s.busy
       ? ["Not answering right now", "It runs, but is busy. This page asks again in a few seconds."]
-      : s.online
+      : s.stopping
+        ? ["Stopping", "It is finishing something. No new request gets through."]
+        : s.online
         ? ["Running", (s.since ? "Since " + time(s.since, DAY) + ". " : "") + "Your assistants can ask it."]
-        : [s.stopped ? "Stopped" : "Not running", (s.stopped ? "You stopped it. " : "") + "No assistant can reach this computer through it."];
+        : [s.stopped ? "Stopped" : "Not running", (s.stopped ? "You stopped it. " : "") + "No request gets through."];
 const activity = () =>
   section(
     "Recent requests",
@@ -402,11 +406,13 @@ const clients = () =>
       return `<details class="client" ${s.agents.length === 1 && s.agents[0] === name.toLowerCase() ? "open" : ""}><summary>${name}</summary><p>${i ? "Add this to Hermes's settings file. If there is a line mcp_servers: already, leave ours out and put the rest below that one. Keep the line “trust: untrusted” as it is." : `Add this to the end of this file: <span class="path">${s.platform === "win32" ? "%USERPROFILE%\\.codex\\config.toml" : "~/.codex/config.toml"}</span>`}</p><pre tabindex="0">${esc(v)}</pre>${controls(button("copy-" + i, "Copy the text"))}</details>`;
     })
     .join("") + "<p>Then ask your assistant: “Use voice-broker and check desktop.status.” It should answer “Desktop broker ready”.</p>";
+const STARTS = ["on", "task", "both"];
 const autostartRow = () => {
   const now = where?.autostart,
-    foreign = { task: "On. The script from the source code set this up, so it is changed there: .\\desktop\\Windows.ps1 unlogin", other: "Something else uses this start entry, perhaps Voice Broker with other settings. Look in your system's settings for startup apps." }[now],
+    script = "The script from the source code set this up, so it is changed there: .\\desktop\\Windows.ps1 unlogin",
+    foreign = { task: "On. " + script, unknown: "Windows doesn't say right now whether it starts by itself.", other: "Something else uses this start entry, perhaps Voice Broker with other settings. Look in your system's settings for startup apps." }[now],
     [open, more] = info("starting with this computer", "<p>With this on, Voice Broker starts when you sign in and waits for requests. What needs your approval stays the same. If you stop it on this page, it stays off until you start it again.</p>");
-  return `<div class="row setting" data-field="autostart"><div><div class="name"><label for="autostart">Start with this computer</label>${open}</div><p id="line-autostart">${foreign || "Off until you switch it on."}</p>${more}</div><div class="control"><input type="checkbox" role="switch" id="autostart" data-autostart aria-describedby="line-autostart" ${now === "on" || now === "task" ? "checked" : ""} ${where && !foreign ? "" : "disabled"}></div></div>`;
+  return `<div class="row setting" data-field="autostart"><div><div class="name"><label for="autostart">Start with this computer</label>${open}</div><p id="line-autostart">${foreign || (now === "both" ? "On twice: here, and through the script. Switching it off here leaves the other. " + script : "Off until you switch it on.")}</p>${more}</div><div class="control"><input type="checkbox" role="switch" id="autostart" data-autostart aria-describedby="line-autostart" ${STARTS.includes(now) ? "checked" : ""} ${where && !foreign ? "" : "disabled"}></div></div>`;
 };
 const pages = {
   home() {
@@ -416,10 +422,10 @@ const pages = {
       ? [connected || ["Tell your assistant about Voice Broker", "Copy a few lines into its settings file.", link("agents", "Show me")]].filter(Array.isArray)
       : [["Connect your phone", "Until then your assistant can only ask whether Voice Broker is there.", button("step-welcome", "Set it up", "primary")]];
     return (
-      title({ Running: "Voice Broker is running", Stopped: "Voice Broker is stopped", "Not running": "Voice Broker isn't running" }[head] || esc(head), esc(sub)) +
+      title({ Running: "Voice Broker is running", Stopped: "Voice Broker is stopped", "Not running": "Voice Broker isn't running", Stopping: "Voice Broker is stopping" }[head] || esc(head), esc(sub)) +
       bridge() +
       controls(
-        s.online ? button("stop", "Stop Voice Broker", "danger") : button("start", s.stopped ? "Start again" : "Start Voice Broker", "primary"),
+        s.online ? button("stop", "Stop Voice Broker", "danger") : button("start", s.stopped ? "Start again" : "Start Voice Broker", "primary", s.stopping),
         button("refresh", "Refresh"),
       ) +
       (todo.length ? section("Still to do", "", todo.map((t) => row(...t)).join("")) : "") +
@@ -459,16 +465,16 @@ const pages = {
       (s.keys.length
         ? s.keys.map((k) => row("Passkey " + esc(k.prefix), "Added " + new Date(k.created * 1000).toLocaleDateString())).join("")
         : '<p class="empty">No passkey yet.</p>') +
-      controls(button("enrol", "Send a link to add one", "", !s.online)) +
+      controls(button("enrol", "Send a link to add one", "", !s.online), button("refresh", "Refresh")) +
       `<p>The link works once, for 15 minutes. To remove a passkey, type this in a terminal, then the same with remove and the ID it shows instead of devices:</p><pre tabindex="0">${esc(s.command)} devices</pre></section>` +
       activity()
     );
   },
   agents() {
     return (
-      title("Agents", "The programs Voice Broker may start for your assistant. They use the login you already have.") +
+      title("Agents", "The programs that do the work in a session. They use the login you already have.") +
       (s.phone
-        ? `<section data-field="agents"><h2>In use</h2><p>Sessions work only in <span class="path">${esc(s.workspace)}</span></p>${settings(...s.agents)}${s.missing
+        ? `<section data-field="agents"><h2>In use</h2><p>Sessions are started for <span class="path">${esc(s.workspace)}</span></p>${settings(...s.agents)}${s.missing
             .map((n) => `<p class="risk">${n === "git" || s.prefs[n] ? `<b>${esc(agentName[n])} is missing.</b> Voice Broker can't start until it is installed where it was${n === "git" ? "" : ", or switched off here"}.` : `${esc(agentName[n])} is missing, but it is switched off, so nothing depends on it.`}</p>`)
             .join("")}</section>`
         : section("None yet", "You choose them when you connect your phone.", controls(button("step-welcome", "Set it up", "primary")))) +
@@ -619,7 +625,7 @@ function render(focus = true) {
     : Object.entries(nav)
         .map(([k, v]) => `<button type="button" data-action="go-${k}" ${page === k ? 'aria-current="page"' : ""}>${v}</button>`)
         .join("");
-  $("#mode").textContent = demo ? "Preview with made-up data" : "";
+  $("#mode").innerHTML = demo ? 'Preview<span class="wide"> with made-up data</span>' : "";
   shown = flow ? stepper() + flowScreens[flow]() : pages[page]();
   $("#main").innerHTML = shown;
   document.title = (flow ? STEPS[flow] : nav[page]) + " | Voice Broker";
@@ -700,6 +706,7 @@ async function step(id) {
   window.scrollTo(0, 0);
 }
 const QUESTIONS = {
+  start: () => s.stopped && ["Start Voice Broker again?", "You stopped it. From now on it takes requests again, and if you switched that on, it also starts when you sign in.", "Start again"],
   stop: () => ["Stop Voice Broker?", "All open windows close and no assistant can ask any more. Sessions that are working go on. It stays off, also after a restart, until you start it here again.", "Stop it", true],
   close: () => ["Close all windows?", "Your assistant then needs your tap again to start, message or end a session.", "Close them", true],
   enrol: () => ["Send the link to your phone?", "For your first passkey the link alone is enough, so whoever opens it first can add theirs. Only go on if nobody else reads this topic. Later ones also need a passkey you already have.", "Send it"],
@@ -718,7 +725,6 @@ async function act(id) {
     render(false);
     return $(`[data-action="${id}"]`)?.focus();
   }
-  if (id === "copy-detail") return copy($(".problem code").textContent, "Copied.");
   if (id === "copy-log") return copy(log, "Copied the log.");
   if (id === "copy-report") return copy(diagnostics(), "Copied the report.");
   if (id.startsWith("copy-")) return copy(s.clients[Number(id.slice(5))], "Copied. Now paste it into the settings file.");
@@ -770,7 +776,7 @@ async function act(id) {
     await runSteps([
       ["Agents and Git", "Still looking for the programs.", () => api("check", { part: "agents", agents: setup.agents })],
       ["Project folder", "Still looking at the folder.", () => api("check", { part: "folder", workspace: setup.workspace })],
-      ["ntfy server refuses strangers", "Longer than usual. Waiting for your ntfy server.", () => api("check", { part: "server", ntfy: setup.ntfy, topic: setup.topic })],
+      ["ntfy server refuses reading without a login", "Longer than usual. Waiting for your ntfy server.", () => api("check", { part: "server", ntfy: setup.ntfy, topic: setup.topic })],
       ["Send the code", "Longer than usual. Waiting for your ntfy server.", async () => (sent = await api("send", { ...setup, token: secret }))],
     ]);
     pending = sent;
@@ -792,7 +798,12 @@ async function act(id) {
     flow = "finish";
     await loadWhere().catch(() => {}); // only for the switch on the next page
     render();
-    return act("start");
+    try {
+      return await act("start");
+    } catch (e) {
+      e.again = () => act("start"); // the setup is saved: only the start is left to repeat
+      throw e;
+    }
   }
   if (id === "report") return download("voice-broker-support.json", diagnostics());
   if (id === "export") return download("voice-workflow.json", JSON.stringify(await api("export"), null, 2));
@@ -837,7 +848,8 @@ async function act(id) {
     render(false);
     return toast(answer === "granted" ? "Notices are allowed." : "Your browser doesn't allow notices. You can change that in its settings for this page.");
   }
-  if (QUESTIONS[id] && !(await confirmAction(...QUESTIONS[id]()))) return;
+  const question = QUESTIONS[id]?.();
+  if (question && !(await confirmAction(...question))) return;
   const old = draft,
     preserve = dirty(),
     previousRevision = s.revision;
@@ -869,7 +881,7 @@ async function task(fn) {
   try {
     await fn();
   } catch (e) {
-    again = fn;
+    again = e.again || fn;
     busy = false;
     if (flow === "summary") render(false);
     showProblem(e.problem || { what: "Something unexpected went wrong on this page.", do: "Reload it and try again.", kept: "", detail: e.name });
@@ -895,6 +907,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (id === "try-again") return again && task(again);
+  if (id === "copy-detail") return void copy($(".problem code").textContent, "Copied.").catch(() => toast("Your browser didn't allow copying. Select the text instead.")); // the error stays
   if (id) task(() => act(id));
 });
 document.addEventListener("keydown", (e) => {
@@ -950,11 +963,12 @@ document.addEventListener("change", (e) => {
       box.disabled = true;
       try {
         where.autostart = (await api("autostart", { on })).autostart;
-        toast(on ? "Voice Broker now starts when you sign in." : "Voice Broker no longer starts by itself.");
+        const now = where.autostart;
+        toast(STARTS.includes(now) ? (on ? "Voice Broker now starts when you sign in." : "Switched off here, but the script still starts it.") : now === "off" ? "Voice Broker no longer starts by itself." : "This page can't tell now whether it starts by itself.");
       } finally {
-        box.checked = where.autostart === "on";
-        box.disabled = false;
-        box.focus();
+        busy = false; // the row is drawn anew with what is true now
+        render(false);
+        $("#autostart")?.focus();
       }
     });
   }
@@ -981,6 +995,15 @@ $("#theme").onclick = () => {
   theme();
 };
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
+// Only an extra: whatever the browser does with a notice, the page itself is up to date by now.
+function notices(news) {
+  if (s.prefs.events === "off" || window.Notification?.permission !== "granted") return;
+  const wanted = s.prefs.events === "all" ? ["done", "failed", "denied", "expired", "interrupted", "cancelled"] : ["failed", "interrupted"];
+  try {
+    for (const r of news)
+      if (wanted.includes(r.state)) new Notification("Voice Broker", { body: "A request ended: " + (OUTCOMES[r.state] || r.state).toLowerCase() + "." });
+  } catch {}
+}
 async function init() {
   try {
     load(await api("state"));
@@ -1000,15 +1023,7 @@ async function init() {
       const back = lost;
       lost = false;
       if (busy) return;
-      if (s.prefs.events !== "off" && window.Notification?.permission === "granted") {
-        const outcomes =
-          s.prefs.events === "all"
-            ? ["done", "failed", "denied", "expired", "interrupted", "cancelled"]
-            : ["failed", "interrupted"];
-        for (const r of data.recent)
-          if (outcomes.includes(r.state) && !s.recent.some((a) => a.created === r.created && a.state === r.state))
-            new Notification("Voice Broker", { body: "A request ended: " + (OUTCOMES[r.state] || r.state).toLowerCase() + "." });
-      }
+      const news = data.recent.filter((r) => !s.recent.some((a) => a.created === r.created && a.state === r.state));
       Object.assign(s, data);
       service();
       if (back) {
@@ -1016,8 +1031,9 @@ async function init() {
         toast("The connection is back.");
       }
       // Drawn anew only when there is something new. render() gives the focus back to the same button.
-      if (!flow && page === "home" && !$("#modal").open && pages.home() !== shown) renderAround($("#trouble .problem"));
+      if (!flow && ["home", "phone"].includes(page) && !$("#modal").open && pages[page]() !== shown) renderAround($("#trouble .problem"));
       saveBar();
+      notices(news);
     } catch {
       if (++failures !== 3) return; // said once; it goes on asking, so the page recovers by itself
       lost = true;

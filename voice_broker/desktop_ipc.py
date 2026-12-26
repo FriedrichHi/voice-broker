@@ -46,18 +46,15 @@ def let_go(root, seconds):
             time.sleep(.1)
 
 
-def ask_to_stop(root, mark=""):
-    """The broker ends when it sees this file. `mark` tells a short pause of our own from the owner's Stop,
-    which always writes the file anew without one."""
-    (root / "STOP").write_text(mark, encoding="utf-8")
+class Off:
+    """What the broker looks at to know whether it should end: the owner's Stop, or a short pause of our own
+    for new settings or an update. Two files, so that ending a pause can never undo a Stop."""
 
+    def __init__(self, root):
+        self.stop, self.pause = root / "STOP", root / "PAUSE"
 
-def stopped_by(root):
-    """What the STOP file says, or None if there is none."""
-    try:
-        return (root / "STOP").read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
+    def exists(self):
+        return self.stop.exists() or self.pause.exists()
 
 
 def connect(root):
@@ -72,7 +69,7 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
     raw = json.dumps(message)
     if len(raw) > MAX_LINE_BYTES:
         return {"error": "Request too large"}
-    if not path.is_file() or (root / "STOP").exists():
+    if not path.is_file() or Off(root).exists():
         return offline
     sent = False
     key = uuid.uuid4().hex

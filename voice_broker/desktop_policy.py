@@ -129,10 +129,11 @@ def actions(agents, workspace):
     return table
 
 
-def load(root):
+def load(root, prefs=None):
+    """With `prefs`: whether it would start with these settings."""
     raw = (root / "desktop.json").read_bytes()
     settings = json.loads(raw)
-    prefs = workflow.load(root)
+    prefs = prefs or workflow.load(root)
     if settings.get("format") != 1:
         raise ValueError("Unrecognized desktop profile")
     token = root / "ntfy-token"

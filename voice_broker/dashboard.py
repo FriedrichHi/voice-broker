@@ -1,5 +1,5 @@
 """Owner-only desktop settings. This listener never handles approval decisions."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 import json
@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import sqlite3
 import ssl
 import subprocess
@@ -23,7 +24,7 @@ import segno
 from voice_broker import autostart, desktop, desktop_ipc as ipc, desktop_policy as policy, workflow
 from voice_broker.desktop import LOG, LOG_BEGINS
 from voice_broker.notify import _NoRedirect
-from voice_broker.problems import Problem, UNCHANGED
+from voice_broker.problems import Problem, UNCHANGED, ours
 from voice_broker.server import BoundedHTTPServer
 
 UI = Path(__file__).parent / "ui"
@@ -67,8 +68,11 @@ def status(root):
                          "AND state='done' LIMIT 1")
     # No answer in time is not the same as not running: then its sign of life was there a moment ago.
     busy = snap.get("outcome") == "unknown" or bool(snap.get("busy"))
+    off = ipc.Off(root)
+    # Asked to stop is not stopped: only then the lock is looked at, so that a start is never in the way of this.
+    stopping = off.exists() and not ipc.let_go(root, 0)
     return dict(verified=bool(verified), busy=busy, online=busy or "windows" in snap, windows=snap.get("windows", []), since=snap.get("since"),
-                stopped=(root / "STOP").exists(),
+                stopped=off.stop.exists() and not stopping, stopping=stopping,
                 sessions=policy.sessions.overview(root / "managed"),
                 keys=read_rows(root / "passkeys.db",
                                "SELECT substr(id,1,8) AS prefix,created FROM passkeys ORDER BY created"),
@@ -171,7 +175,8 @@ def send_code(address, token, code):
         if isinstance(error, Problem):
             raise
         found = no_answer(error)
-        if isinstance(getattr(error, "reason", error), TimeoutError):      # it may have gone out all the same
+        # Only a server that was never reached surely sent nothing.
+        if not isinstance(getattr(error, "reason", error), (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)):
             found.kept = NOT_SURE
         raise found from None
 
@@ -229,14 +234,16 @@ def last_words(root):
     return next((line for line in reversed(lines) if line and not line.startswith(LOG_BEGINS)), "")
 
 
-def start(root, mark=None):
-    """Start the broker. With `mark` only if the STOP file is still the one of our own pause: a Stop that
-    came in between is the owner's, and it stays."""
-    with ipc.owner(root):
+def start(root, resume=False):
+    """Start the broker because the owner said so, or, with `resume`, after a pause of our own. A pause never
+    ends a Stop, and a Stop that comes while it starts counts as well."""
+    stop = ipc.Off(root).stop
+    with ipc.owner(root), desktop.logged(root):
         policy.load(root)
-        if mark is not None and ipc.stopped_by(root) != mark:
+        if not resume:
+            stop.unlink(missing_ok=True)
+        if stop.exists():
             return
-        (root / "STOP").unlink(missing_ok=True)
         proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-m", "voice_broker.desktop",
                                  "--profile", str(root), "serve"], cwd=Path.home(),
                                 env=policy.sessions.desktop_environment(), stdin=subprocess.DEVNULL,
@@ -245,7 +252,7 @@ def start(root, mark=None):
                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     until = time.monotonic() + START_SECONDS
     while time.monotonic() < until:
-        if "windows" in ipc.call(root, {"op": "snapshot"}, timeout=.4):
+        if stop.exists() or "windows" in ipc.call(root, {"op": "snapshot"}, timeout=.4):
             return
         if proc.poll() is not None:
             raise Problem("Voice Broker stopped right after starting.", last_words(root) or "Open the log below for the reason.",
@@ -255,12 +262,27 @@ def start(root, mark=None):
                   "It may still be on its way. Wait a moment, then refresh.", kept="Your settings are unchanged.", action="refresh")
 
 
-def stop(root, mark=""):
-    """Answers only when the broker is really gone."""
-    ipc.ask_to_stop(root, mark)
+def stop(root):
+    """The owner's Stop. Answers only when the broker is really gone."""
+    ipc.Off(root).stop.touch()
     if not ipc.let_go(root, STOP_SECONDS):
         raise Problem("Voice Broker hasn't stopped yet.", "It is finishing something. Wait a moment, then refresh.",
                       kept="It takes no new requests.", action="refresh")
+
+
+@contextmanager
+def paused(root):
+    """No broker runs inside, and an owner's Stop is left alone. Starting again is the caller's part."""
+    pause = ipc.Off(root).pause
+    pause.touch()
+    try:
+        if not ipc.let_go(root, STOP_SECONDS):
+            raise Problem("Voice Broker is still finishing something, so the settings can't be changed right now.",
+                          "Wait a moment, then refresh. If it is off by then, start it and save again.",
+                          kept="Nothing was saved.", action="refresh")
+        yield
+    finally:
+        pause.unlink(missing_ok=True)
 
 
 def size(path):
@@ -482,25 +504,26 @@ class Panel:
     def save(self, body):
         """The broker reads its settings when it starts. If it runs and the owner agreed, it pauses for the change."""
         root = self.root
-        self.wanted(body)
+        _, values = self.wanted(body)
         if ipc.let_go(root, 0):
             self.write(body)
             return self.view()
-        if body.get("restart") is not True or ipc.stopped_by(root) is not None:
+        if body.get("restart") is not True or ipc.Off(root).exists():
             raise ipc.Running
-        mark = "pause " + secrets.token_hex(16)
+        policy.load(root, values)               # would it start again with these? Asked before it is stopped
         trouble = None
+        with paused(root):
+            try:
+                self.write(body)
+            except Exception as exc:
+                trouble = explained(exc)
         try:
-            stop(root, mark)
-            self.write(body)
-        except Exception as exc:
-            trouble = explained(exc)
-        try:
-            start(root, mark)
+            start(root, resume=True)
         except Exception as exc:
             later = explained(exc)
-            if trouble is None:             # saved, but not running: both have to be said
+            if trouble is None:                 # saved, but not running: both have to be said
                 later.kept = "Your new settings are saved."
+                later.action = "log" if later.action == "log" else "start"
                 return dict(**self.view(), trouble=later.page())
             trouble.kept = f"{trouble.kept} Voice Broker is not running now.".strip()
         if trouble:
@@ -531,7 +554,7 @@ def explained(exc):
     if isinstance(exc, ipc.Running):
         return Problem("Voice Broker is running, so this can't be changed right now.", "Stop it first, then try again.",
                        action="refresh", kept=UNCHANGED)
-    if type(exc) in (ValueError, RuntimeError) and str(exc):
+    if ours(exc):
         return Problem(str(exc), "", kept="")
     return Problem("Something unexpected went wrong.", "Try again. If it happens again, copy the details and report it.",
                    kept="", action="again", detail=type(exc).__name__)

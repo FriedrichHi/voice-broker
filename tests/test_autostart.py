@@ -65,7 +65,8 @@ def test_another_profile_is_named_and_kept_apart(system):
 def test_a_damaged_entry_is_not_ours(system):
     file = autostart._file()
     file.parent.mkdir(parents=True)
-    for damaged in (b"<?xml version='1.0'?><plist><dict>", b"\xff\xfe", b""):
+    for damaged in (b"<?xml version='1.0'?><plist><dict>", b"\xff\xfe", b"",
+                    b"<?xml version='1.0'?><plist version='1.0'><date>not a date</date></plist>"):
         file.write_bytes(damaged)
         assert autostart.state(location()) == "other"
 
@@ -77,10 +78,19 @@ def test_on_windows(monkeypatch):
     import winreg
     try:
         assert autostart.state(location()) == "off"
+        assert autostart._task() is False               # asks the real Windows
+        monkeypatch.setattr(autostart, "_task", lambda: None)
+        assert autostart.state(location()) == "unknown"
         monkeypatch.setattr(autostart, "_task", lambda: True)
-        assert autostart.state(location()) == "task"
+        assert autostart.state(location()) == "task" and autostart.state(Path("C:/second")) == "off"
         with pytest.raises(Problem, match="unlogin"):
             autostart.switch(True, location())
+        monkeypatch.setattr(autostart, "_task", lambda: False)
+        autostart.switch(True, location())
+        monkeypatch.setattr(autostart, "_task", lambda: True)
+        assert autostart.state(location()) == "both"
+        autostart.switch(False, location())
+        assert autostart.state(location()) == "task"
         monkeypatch.setattr(autostart, "_task", lambda: False)
         autostart.switch(True, location())
         assert autostart.state(location()) == "on"
