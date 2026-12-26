@@ -358,7 +358,7 @@ def test_what_is_taken_too_late_is_not_started_and_says_so(root, monkeypatch, me
 
 @pytest.mark.parametrize("start,setting_takes,tries", [(0, 0, 3), (0, .03, 3), (2.48, .03, 0), (2.5, 0, 0), (14, 0, 0)])
 def test_no_attempt_begins_after_the_time_is_up(monkeypatch, start, setting_takes, tries):
-    clock, waits, began = [start], [], []
+    clock, waits, began, ended = [start], [], [], []
 
     class Db:
         def execute(self, sql):
@@ -368,6 +368,7 @@ def test_no_attempt_begins_after_the_time_is_up(monkeypatch, start, setting_take
     def step():
         began.append(clock[0])
         clock[0] += waits[-1]
+        ended.append(clock[0])
         error = sqlite3.OperationalError("database is locked")
         error.sqlite_errorcode = sqlite3.SQLITE_BUSY
         raise error
@@ -379,7 +380,7 @@ def test_no_attempt_begins_after_the_time_is_up(monkeypatch, start, setting_take
     with pytest.raises(sqlite3.OperationalError if tries else TimeoutError):
         ipc.when_free(Db(), 2.5, step)
     assert len(began) == tries and all(at < 2.5 for at in began)
-    assert not tries or clock[0] <= 2.5 + setting_takes + .001   # the moment between setting the limit and starting
+    assert all(at <= 2.5 + setting_takes + .001 for at in ended)   # later only by the moment that setting the limit takes
 
 
 def test_two_clients_share_one_broker(root):
