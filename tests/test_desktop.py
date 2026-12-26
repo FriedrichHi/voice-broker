@@ -1,6 +1,7 @@
 """Portable acceptance tests. No accounts, phone notifications, live agents or startup changes."""
 import asyncio
 from contextlib import closing, contextmanager
+import io
 import json
 import os
 from pathlib import Path
@@ -314,36 +315,58 @@ def test_an_answer_in_hand_counts_even_if_its_row_cannot_be_deleted(root, monkey
     assert failed and ("could not tidy up" in capsys.readouterr().err) is told
 
 
-def test_a_request_that_was_taken_too_late_is_not_started(root, monkeypatch):
-    slow = threading.Event()
+def test_a_known_answer_survives_a_closed_error_stream(root, monkeypatch):
+    def before(sql):
+        if sql.startswith("DELETE FROM calls WHERE ticket") and threading.current_thread() is threading.main_thread():
+            raise sqlite3.DatabaseError("made up for this test")
+
+    closed = io.StringIO()
+    closed.close()
+    with mailbox(root):
+        watch(monkeypatch, before=before)
+        for stream in (closed, None):
+            with monkeypatch.context() as patch:
+                patch.setattr(sys, "stderr", stream)
+                answer = ipc.call(root, {"op": "catalogue"})
+            assert answer.get("actions") == ["one"]
+
+
+@pytest.mark.parametrize("message,said", [({"op": "request", "request": {"idempotency_key": "k"}}, "LATE"),
+                                          ({"op": "status", "id": "k"}, "LATE_QUESTION")])
+def test_what_is_taken_too_late_is_not_started_and_says_so(root, monkeypatch, message, said):
+    """The clock jumps while the broker takes the call from the mailbox."""
+    jump, asked = [0], []
+    armed = threading.Event()
 
     def before(sql):
-        if slow.is_set() and sql.startswith("UPDATE calls SET body=NULL"):
-            slow.clear()
-            time.sleep(limit + .3)
+        if armed.is_set() and sql.startswith("UPDATE calls SET body=NULL"):
+            armed.clear()
+            jump[0] = 20
 
-    limit = ipc.MAX_AGE
     watch(monkeypatch, before=before)
-    with mailbox(root) as broker:
-        monkeypatch.setattr(ipc, "MAX_AGE", limit)
-        until = time.monotonic() + 15
-        while not ipc.call(root, {"op": "catalogue"}).get("actions"):
-            assert time.monotonic() < until
-        asked = broker.asked
-        slow.set()
-        answer = ipc.call(root, {"op": "catalogue"})
-        assert answer["outcome"] == "unavailable" and broker.asked == asked
+    monkeypatch.setattr(ipc, "dispatch", lambda broker, body: asked.append(body) or {"actions": ["one"]})
+    monkeypatch.setattr(ipc, "time", SimpleNamespace(time=lambda: time.time() + jump[0], monotonic=time.monotonic,
+                                                     sleep=time.sleep))
+    with mailbox(root):
+        monkeypatch.setattr(ipc, "MAX_AGE", 10)   # shorter than the jump, and the broker keeps rows for 30 seconds
+        asked.clear()
+        armed.set()
+        answer = ipc.call(root, message)
+        assert not armed.is_set() and answer == getattr(ipc, said) and not asked
+    assert "nothing was done" in ipc.LATE["say"] and "nothing was done" not in ipc.LATE_QUESTION["say"]
 
 
-def test_no_attempt_begins_after_the_time_is_up(monkeypatch):
-    clock, waits, tries = [0.0], [], []
+@pytest.mark.parametrize("start,setting_takes,tries", [(0, 0, 3), (0, .03, 3), (2.48, .03, 0), (2.5, 0, 0), (14, 0, 0)])
+def test_no_attempt_begins_after_the_time_is_up(monkeypatch, start, setting_takes, tries):
+    clock, waits, began = [start], [], []
 
     class Db:
         def execute(self, sql):
+            clock[0] += setting_takes
             waits.append(int(sql.rpartition("=")[2]) / 1000)
 
     def step():
-        tries.append(clock[0])
+        began.append(clock[0])
         clock[0] += waits[-1]
         error = sqlite3.OperationalError("database is locked")
         error.sqlite_errorcode = sqlite3.SQLITE_BUSY
@@ -353,9 +376,9 @@ def test_no_attempt_begins_after_the_time_is_up(monkeypatch):
         clock[0] += seconds
 
     monkeypatch.setattr(ipc, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(sqlite3.OperationalError if tries else TimeoutError):
         ipc.when_free(Db(), 2.5, step)
-    assert len(tries) == 3 and max(tries) < 2.5 and clock[0] <= 2.51
+    assert len(began) == tries and all(at < 2.5 for at in began)
 
 
 def test_two_clients_share_one_broker(root):

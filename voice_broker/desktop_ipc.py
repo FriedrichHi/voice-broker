@@ -1,7 +1,7 @@
 """One local broker per private profile. No command socket, pickle or HTTP RPC."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 import json
 from pathlib import Path
 import sqlite3
@@ -15,6 +15,8 @@ MAX_WAITING = 32
 CLIENT_TIMEOUT = 13
 MAX_AGE = 3  # never start a request left in the queue by an absent broker
 LATE = {"outcome": "unavailable", "say": "Voice Broker couldn't start this in time, so nothing was done. Try again in a moment."}
+LATE_QUESTION = {"outcome": "unavailable", "say": "Voice Broker couldn't look this up in time. That says nothing about a "
+                                                  "request made earlier. Ask again in a moment, and don't submit it again."}
 LOCK_WAIT = 1.0  # how long one attempt waits for a locked mailbox
 TIDY_WAIT = .1  # the same for removing a row, which the broker does by itself later
 
@@ -45,18 +47,20 @@ def wait_at_most(db, seconds):
 
 
 def when_free(db, until, step):
-    """Do one step on the mailbox, again and again while it is locked. No attempt begins after `until`,
-    and none waits for the lock beyond it."""
+    """Do one step on the mailbox, again and again while it is locked. No attempt begins once `until` has
+    come, and none waits for the lock beyond it."""
+    problem = TimeoutError("no time left for the mailbox")
     while True:
         wait_at_most(db, until - time.monotonic())
+        if time.monotonic() >= until:
+            raise problem
         try:
             return step()
         except sqlite3.OperationalError as exc:
             if not locked(exc):
                 raise
-            time.sleep(max(0, min(.05, until - time.monotonic())))
-            if time.monotonic() >= until:
-                raise
+            problem = exc
+        time.sleep(max(0, min(.05, until - time.monotonic())))
 
 
 def tidy(db, sql, *args):
@@ -65,8 +69,9 @@ def tidy(db, sql, *args):
         wait_at_most(db, TIDY_WAIT)
         db.execute(sql, args)
     except sqlite3.Error as exc:
-        if not locked(exc):
-            print(f"Voice Broker mailbox: could not tidy up ({type(exc).__name__}: {exc})", file=sys.stderr, flush=True)
+        if not locked(exc) and sys.stderr:
+            with suppress(OSError, ValueError):   # nobody may be listening there
+                print(f"Voice Broker mailbox: could not tidy up ({type(exc).__name__}: {exc})", file=sys.stderr, flush=True)
 
 
 def call(root, message, timeout=CLIENT_TIMEOUT):
@@ -105,7 +110,7 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
                     return answer
                 time.sleep(.05)
             tidy(db, "DELETE FROM calls WHERE ticket=?", key)
-    except (sqlite3.Error, ValueError):
+    except (sqlite3.Error, TimeoutError, ValueError):
         if not sent:
             return offline
     return {"outcome": "unknown", "request_key": message.get("request", {}).get("idempotency_key", ""),
@@ -117,7 +122,7 @@ def _reply(root, broker, ticket, raw, created):
         message = json.loads(raw)
         # Asked again here, as the last thing before it starts: taking it from the mailbox may have been slow.
         if not -1 <= time.time() - created <= MAX_AGE:
-            answer = LATE
+            answer = LATE if isinstance(message, dict) and message.get("op") == "request" else LATE_QUESTION
         elif message == {"op": "snapshot"}:
             answer = {"windows": [{"sessions": list(w["sessions"]), "until": w["until"]}
                                   for w in broker._open_windows(broker.load_config())]}
