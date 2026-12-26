@@ -11,11 +11,18 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $old = Join-Path $env:LOCALAPPDATA 'VoiceBrokerRuntime'
 
 function Assert([bool]$Fine, [string]$What) { if ($Fine) { "ok    $What" } else { throw "FAILED: $What" } }
+# Not -Wait: that also waits for everything the program started, such as the broker that runs again after an update.
+function Wait-Only($Process, [int]$Seconds = 240) {
+    $null = $Process.Handle          # without this the exit code gets lost
+    if (!$Process.WaitForExit($Seconds * 1000)) { throw "FAILED: still running after $Seconds seconds" }
+    return $Process.ExitCode
+}
 function Install {
     $log = Join-Path $env:TEMP 'setup.log'
-    $p = Start-Process -FilePath $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -Wait -PassThru
-    if ($p.ExitCode) { Get-Content $log | Select-Object -Last 15 | Out-Host }
-    return $p.ExitCode
+    $p = Start-Process -FilePath $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -PassThru
+    $code = Wait-Only $p
+    if ($code) { Get-Content $log | Select-Object -Last 15 | Out-Host }
+    return $code
 }
 function Running { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$app\*" }) }
 function Wait-For([scriptblock]$Test, [int]$Seconds = 40) {
@@ -77,9 +84,11 @@ Assert ($assistant.WaitForExit(5000)) 'the old connection of the assistant is cl
 Assert ((Get-FileHash (Join-Path $settings 'desktop.json')).Hash -eq $before) 'the settings are the same'
 Assert ([bool](Entry)) 'start with Windows stays on'
 
-Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 Assert (Wait-For { !(Test-Path $app) }) 'removing takes the whole program folder away'
 Assert (!(Test-Path $icon) -and !(Entry) -and !(Running)) 'and the icon, the start entry and everything that ran'
 Assert ((Get-FileHash (Join-Path $settings 'desktop.json')).Hash -eq $before) 'the settings stay'
 Assert ((Get-Content (Join-Path $old 'mine.txt')) -eq 'from the source code') 'the older installation was never touched'
+Remove-Item -Recurse $old       # made up above; the next part of the trial installs a real one
+Remove-Item -Recurse $settings
 'ALL DONE'
