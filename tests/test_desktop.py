@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import tomllib
+from types import SimpleNamespace
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -166,109 +167,195 @@ def test_stale_mail_is_never_replayed(root):
 class Echo:
     """Stands in for the broker behind the mailbox."""
     def __init__(self, root):
-        self.stop_flag = root / "STOP"
+        self.stop_flag, self.asked = root / "STOP", 0
 
     def catalogue(self):
+        self.asked += 1
         return {"actions": ["one"]}
 
 
 @contextmanager
 def mailbox(root):
-    """The broker's end of the mailbox, in a thread. Yields that thread."""
-    stop = threading.Event()
-    thread = threading.Thread(target=ipc.serve, args=(root, Echo(root), stop), daemon=True)
+    """The broker's end of the mailbox, in a thread."""
+    stop, broker = threading.Event(), Echo(root)
+    thread = threading.Thread(target=ipc.serve, args=(root, broker, stop), daemon=True)
     thread.start()
-    until = time.monotonic() + 15
-    while not ipc.call(root, {"op": "catalogue"}, timeout=1).get("actions"):
-        assert thread.is_alive() and time.monotonic() < until
-        time.sleep(.05)
     try:
-        yield thread
+        until = time.monotonic() + 15
+        while not ipc.call(root, {"op": "catalogue"}, timeout=1).get("actions"):
+            assert thread.is_alive() and time.monotonic() < until
+            time.sleep(.05)
+        yield broker
     finally:
         stop.set()
-        thread.join(20)
+        thread.join(30)
         assert not thread.is_alive()
 
 
+class Watched:
+    """A mailbox connection that calls `before(sql)` first and reports statements that met a lock."""
+    def __init__(self, db, before, met):
+        self.db, self.before, self.met = db, before, met
+
+    def run(self, method, sql, *args):
+        self.before(sql)
+        try:
+            return method(sql, *args)
+        except sqlite3.OperationalError:
+            self.met(sql)
+            raise
+
+    def execute(self, sql, *args):
+        return self.run(self.db.execute, sql, *args)
+
+    def executescript(self, sql):
+        return self.run(self.db.executescript, sql)
+
+    def close(self):
+        self.db.close()
+
+
+def watch(monkeypatch, before=lambda sql: None, met=lambda sql: None):
+    real = ipc.connect
+    monkeypatch.setattr(ipc, "connect", lambda root: Watched(real(root), before, met))
+    monkeypatch.setattr(ipc, "MAX_AGE", 60)   # a slow test machine is not what these tests are about
+
+
 @contextmanager
-def somebody_writes(root, seconds):
-    """Lock the mailbox for longer than one attempt waits, as a slow disk does."""
+def locked_until(root, *events):
+    """Lock the mailbox, as a slow write does, until every event has happened."""
     ready = threading.Event()
 
     def hold():
-        with closing(sqlite3.connect(root / "inbox.db", timeout=10, isolation_level=None)) as db:
+        with closing(sqlite3.connect(root / "inbox.db", timeout=30, isolation_level=None)) as db:
             db.execute("BEGIN EXCLUSIVE")
             ready.set()
-            time.sleep(seconds)
+            for event in events:
+                event.wait(20)
             db.execute("ROLLBACK")
 
     thread = threading.Thread(target=hold)
     thread.start()
-    assert ready.wait(10)
+    assert ready.wait(30)
     try:
         yield
     finally:
         thread.join()
 
 
-LOCKED_SECONDS = 1.6  # one attempt waits for one second
-
-
-def test_the_broker_outlives_a_locked_mailbox(root):
-    with mailbox(root) as broker:
-        with somebody_writes(root, LOCKED_SECONDS):
-            pass
-        time.sleep(.3)
-        assert broker.is_alive()
+def test_the_broker_outlives_a_locked_mailbox(root, monkeypatch):
+    gave_up = threading.Event()
+    watch(monkeypatch, met=lambda sql: gave_up.set())
+    with mailbox(root):
+        gave_up.clear()
+        with locked_until(root, gave_up):
+            assert gave_up.wait(20)
         assert ipc.call(root, {"op": "catalogue"})["actions"] == ["one"]
 
 
-def test_a_request_waits_for_a_locked_mailbox(root):
-    with mailbox(root), somebody_writes(root, LOCKED_SECONDS):
-        assert ipc.call(root, {"op": "catalogue"}).get("actions") == ["one"]
+def test_a_request_waits_for_a_locked_mailbox(root, monkeypatch):
+    gave_up = threading.Event()
+    watch(monkeypatch, met=lambda sql: sql.startswith("INSERT INTO calls") and gave_up.set())
+    with mailbox(root) as broker:
+        gave_up.clear()
+        asked = broker.asked
+        with locked_until(root, gave_up):
+            assert ipc.call(root, {"op": "catalogue"}).get("actions") == ["one"]
+        assert gave_up.is_set() and broker.asked == asked + 1
 
 
 def test_an_answer_is_not_lost_while_the_mailbox_is_locked(root, monkeypatch):
     """The lock comes after the request was taken: neither side may give up on the answer."""
-    taken, go = threading.Event(), threading.Event()
+    taken, go, reader, writer = (threading.Event() for _ in range(4))
+
+    def met(sql):
+        if sql.startswith("SELECT answer"):
+            reader.set()
+        if sql.startswith("UPDATE calls SET answer"):
+            writer.set()
 
     def catalogue(self):
         taken.set()
-        assert go.wait(10)
+        assert go.wait(30)
         return {"actions": ["one"]}
 
+    watch(monkeypatch, met=met)
     answers = []
     with mailbox(root):
         monkeypatch.setattr(Echo, "catalogue", catalogue)
-        client = threading.Thread(target=lambda: answers.append(ipc.call(root, {"op": "catalogue"})))
+        client = threading.Thread(target=lambda: answers.append(ipc.call(root, {"op": "catalogue"}, timeout=40)))
         client.start()
-        assert taken.wait(10)
-        with somebody_writes(root, LOCKED_SECONDS):
+        assert taken.wait(30)
+        reader.clear()
+        writer.clear()
+        with locked_until(root, reader, writer):
             go.set()
-        client.join(20)
+        client.join(60)
+        assert reader.is_set() and writer.is_set()
     assert answers and answers[0].get("actions") == ["one"]
 
 
-def test_an_answer_in_hand_counts_even_if_its_row_cannot_be_deleted(root, monkeypatch):
-    class Locked:
-        def __init__(self, db):
-            self.db = db
+@pytest.mark.parametrize("error,code,told", [(sqlite3.OperationalError, sqlite3.SQLITE_BUSY, False),
+                                             (sqlite3.OperationalError, sqlite3.SQLITE_IOERR, True),
+                                             (sqlite3.DatabaseError, sqlite3.SQLITE_CORRUPT, True)])
+def test_an_answer_in_hand_counts_even_if_its_row_cannot_be_deleted(root, monkeypatch, capsys, error, code, told):
+    failed = []
 
-        def execute(self, sql, *args):
-            if sql.startswith("DELETE FROM calls WHERE ticket"):
-                error = sqlite3.OperationalError("database is locked")
-                error.sqlite_errorcode = sqlite3.SQLITE_BUSY
-                raise error
-            return self.db.execute(sql, *args)
+    def before(sql):
+        if sql.startswith("DELETE FROM calls WHERE ticket") and threading.current_thread() is threading.main_thread():
+            problem = error("made up for this test")
+            problem.sqlite_errorcode = code
+            failed.append(sql)
+            raise problem
 
-        def close(self):
-            self.db.close()
-
-    real = ipc.connect
     with mailbox(root):
-        monkeypatch.setattr(ipc, "connect", lambda path: Locked(real(path))
-                            if threading.current_thread() is threading.main_thread() else real(path))
+        watch(monkeypatch, before=before)
         assert ipc.call(root, {"op": "catalogue"}).get("actions") == ["one"]
+    assert failed and ("could not tidy up" in capsys.readouterr().err) is told
+
+
+def test_a_request_that_was_taken_too_late_is_not_started(root, monkeypatch):
+    slow = threading.Event()
+
+    def before(sql):
+        if slow.is_set() and sql.startswith("UPDATE calls SET body=NULL"):
+            slow.clear()
+            time.sleep(limit + .3)
+
+    limit = ipc.MAX_AGE
+    watch(monkeypatch, before=before)
+    with mailbox(root) as broker:
+        monkeypatch.setattr(ipc, "MAX_AGE", limit)
+        until = time.monotonic() + 15
+        while not ipc.call(root, {"op": "catalogue"}).get("actions"):
+            assert time.monotonic() < until
+        asked = broker.asked
+        slow.set()
+        answer = ipc.call(root, {"op": "catalogue"})
+        assert answer["outcome"] == "unavailable" and broker.asked == asked
+
+
+def test_no_attempt_begins_after_the_time_is_up(monkeypatch):
+    clock, waits, tries = [0.0], [], []
+
+    class Db:
+        def execute(self, sql):
+            waits.append(int(sql.rpartition("=")[2]) / 1000)
+
+    def step():
+        tries.append(clock[0])
+        clock[0] += waits[-1]
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        raise error
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(ipc, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    with pytest.raises(sqlite3.OperationalError):
+        ipc.when_free(Db(), 2.5, step)
+    assert len(tries) == 3 and max(tries) < 2.5 and clock[0] <= 2.51
 
 
 def test_two_clients_share_one_broker(root):

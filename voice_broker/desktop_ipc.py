@@ -1,10 +1,11 @@
 """One local broker per private profile. No command socket, pickle or HTTP RPC."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import sqlite3
+import sys
 import time
 import uuid
 
@@ -13,6 +14,9 @@ from voice_broker.server import MAX_LINE_BYTES, dispatch
 MAX_WAITING = 32
 CLIENT_TIMEOUT = 13
 MAX_AGE = 3  # never start a request left in the queue by an absent broker
+LATE = {"outcome": "unavailable", "say": "Voice Broker couldn't start this in time, so nothing was done. Try again in a moment."}
+LOCK_WAIT = 1.0  # how long one attempt waits for a locked mailbox
+TIDY_WAIT = .1  # the same for removing a row, which the broker does by itself later
 
 
 @contextmanager
@@ -27,7 +31,7 @@ def owner(root: Path):
 
 
 def connect(root):
-    return sqlite3.connect(root / "inbox.db", timeout=1, isolation_level=None)
+    return sqlite3.connect(root / "inbox.db", timeout=LOCK_WAIT, isolation_level=None)
 
 
 def locked(exc):
@@ -36,15 +40,33 @@ def locked(exc):
     return getattr(exc, "sqlite_errorcode", 0) & 0xff == sqlite3.SQLITE_BUSY
 
 
-def when_free(until, step):
-    """Do one step on the mailbox, again and again while it is locked, until the caller's time is up."""
+def wait_at_most(db, seconds):
+    db.execute(f"PRAGMA busy_timeout={max(1, int(min(seconds, LOCK_WAIT) * 1000))}")
+
+
+def when_free(db, until, step):
+    """Do one step on the mailbox, again and again while it is locked. No attempt begins after `until`,
+    and none waits for the lock beyond it."""
     while True:
+        wait_at_most(db, until - time.monotonic())
         try:
             return step()
         except sqlite3.OperationalError as exc:
-            if not locked(exc) or time.monotonic() >= until:
+            if not locked(exc):
                 raise
-        time.sleep(.05)
+            time.sleep(max(0, min(.05, until - time.monotonic())))
+            if time.monotonic() >= until:
+                raise
+
+
+def tidy(db, sql, *args):
+    """A step nothing depends on. If it fails, what is known already still counts."""
+    try:
+        wait_at_most(db, TIDY_WAIT)
+        db.execute(sql, args)
+    except sqlite3.Error as exc:
+        if not locked(exc):
+            print(f"Voice Broker mailbox: could not tidy up ({type(exc).__name__}: {exc})", file=sys.stderr, flush=True)
 
 
 def call(root, message, timeout=CLIENT_TIMEOUT):
@@ -69,24 +91,20 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
                     "AND (SELECT count(*) FROM calls) < ?",
                     (key, now, raw, now - MAX_AGE, now + 1, MAX_WAITING)).rowcount
 
-            def clear():
-                # Only tidying up: the broker removes old rows itself, and what is known stays known.
-                with suppress(sqlite3.OperationalError):
-                    db.execute("DELETE FROM calls WHERE ticket=?", (key,))
-
-            if not when_free(until, send):
+            if not when_free(db, until, send):
                 return offline
             sent = True
             while time.monotonic() < until:
-                row = when_free(until, lambda: db.execute(
+                row = when_free(db, until, lambda: db.execute(
                     "SELECT answer FROM calls WHERE ticket=?", (key,)).fetchone())
                 if not row:
                     break
                 if row[0] is not None:
-                    clear()
-                    return json.loads(row[0])
+                    answer = json.loads(row[0])
+                    tidy(db, "DELETE FROM calls WHERE ticket=?", key)
+                    return answer
                 time.sleep(.05)
-            clear()
+            tidy(db, "DELETE FROM calls WHERE ticket=?", key)
     except (sqlite3.Error, ValueError):
         if not sent:
             return offline
@@ -94,10 +112,13 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
             "say": "No final answer. Use ops_check with the original ID or key. Do not resubmit."}
 
 
-def _reply(root, broker, ticket, raw):
+def _reply(root, broker, ticket, raw, created):
     try:
         message = json.loads(raw)
-        if message == {"op": "snapshot"}:
+        # Asked again here, as the last thing before it starts: taking it from the mailbox may have been slow.
+        if not -1 <= time.time() - created <= MAX_AGE:
+            answer = LATE
+        elif message == {"op": "snapshot"}:
             answer = {"windows": [{"sessions": list(w["sessions"]), "until": w["until"]}
                                   for w in broker._open_windows(broker.load_config())]}
         else:
@@ -105,14 +126,14 @@ def _reply(root, broker, ticket, raw):
     except (ValueError, RecursionError):
         answer = {"error": "Invalid request"}
     with closing(connect(root)) as db:
-        when_free(time.monotonic() + CLIENT_TIMEOUT, lambda: db.execute(
+        when_free(db, time.monotonic() + CLIENT_TIMEOUT, lambda: db.execute(
             "UPDATE calls SET answer=? WHERE ticket=?", (json.dumps(answer), ticket)))
 
 
 def serve(root, broker, stop):
     """Session windows and phone decisions belong to this one broker, across MCP clients."""
     with closing(connect(root)) as db, ThreadPoolExecutor(max_workers=8) as pool:
-        when_free(time.monotonic() + CLIENT_TIMEOUT, lambda: db.executescript("""
+        when_free(db, time.monotonic() + CLIENT_TIMEOUT, lambda: db.executescript("""
             PRAGMA secure_delete=ON;
             DROP TABLE IF EXISTS calls;
             DROP TABLE IF EXISTS heartbeat;
@@ -120,6 +141,7 @@ def serve(root, broker, stop):
             CREATE TABLE heartbeat(stamp REAL);
             INSERT INTO heartbeat VALUES(0);
         """))
+        wait_at_most(db, LOCK_WAIT)
         running = set()
         tick = 0
         try:
@@ -132,7 +154,7 @@ def serve(root, broker, stop):
                         tick = time.monotonic() + 1
                     running = {task for task in running if not task.done()}
                     if len(running) < 8:
-                        row = db.execute("SELECT ticket,body FROM calls WHERE body IS NOT NULL "
+                        row = db.execute("SELECT ticket,body,created FROM calls WHERE body IS NOT NULL "
                                          "AND created BETWEEN ? AND ? ORDER BY created LIMIT 1",
                                          (now - MAX_AGE, now + 1)).fetchone()
                         if row and db.execute("UPDATE calls SET body=NULL WHERE ticket=?", (row[0],)).rowcount:
@@ -144,5 +166,4 @@ def serve(root, broker, stop):
                     # The next round does what this one could not.
                 stop.wait(.07)
         finally:
-            with suppress(sqlite3.OperationalError):   # without it the heartbeat is too old in three seconds
-                db.execute("UPDATE heartbeat SET stamp=0")
+            tidy(db, "UPDATE heartbeat SET stamp=0")   # without it, it is too old in three seconds
