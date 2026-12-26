@@ -4,13 +4,14 @@ Use a normal, private desktop account on a computer you trust. It needs to be aw
 
 ## Open settings
 
-After [desktop installation](desktop.md), open a terminal in the extracted folder. Choose the command for your system.
+Use the Voice Broker icon if you have one. Or, after [desktop installation](desktop.md), open a terminal in the extracted folder. Choose the command for your system.
 
 | Computer | Command |
 | --- | --- |
 | Windows | `.\desktop\Windows.ps1 settings` |
 | macOS | `bash desktop/macOS.command settings` |
-| Linux desktop or a manual install | `voice-desktop settings` in the installation environment |
+| Linux, installed with `desktop/Linux.sh` | `sh desktop/Linux.sh` |
+| A manual install | `voice-desktop settings` in the installation environment |
 
 For a fresh Linux desktop profile, create a Python 3.13 environment outside your agent checkout. Activate it, run `python -m pip install .` from the extracted source and run `voice-desktop init` once. Keep the environment available.
 

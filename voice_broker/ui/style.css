@@ -87,7 +87,6 @@ header strong {
 aside {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   align-self: start;
   position: sticky;
   top: 24px;
@@ -128,10 +127,15 @@ nav button:nth-child(5):before {
   border-top: 1px solid var(--line);
 }
 #service {
-  padding: 18px 12px 0;
-  margin-top: 24px;
-  border-top: 1px solid var(--line);
+  order: -1;
+  padding: 0 12px 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
   font-size: 14px;
+}
+#service small {
+  display: block;
+  margin-top: 6px;
 }
 #service button {
   margin-top: 14px;

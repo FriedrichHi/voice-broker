@@ -4,6 +4,11 @@
 
 The first public version. Earlier numbers were private previews.
 
+**New since 0.1.0a6**
+
+- Voice Broker starts with a double click on Windows and macOS and with one line on Linux. The first start installs it for your user, adds an icon and opens the settings page. If the icon can't open the page, a window says why (on Linux only if zenity, kdialog or notify-send is installed).
+- The settings page says at its top, in plain words, whether the broker is running and since when.
+
 **Fixed since 0.1.0a6**
 
 - Interrupting or ending a session, or running out of time, now stops the programs the session started. On Linux that includes ones that detached. Before, a command could go on and still change files. The status says `interrupted` only when it is certain that nothing is left, and `stop-unverified` otherwise.

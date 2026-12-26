@@ -54,7 +54,9 @@ def status(root):
     snap = ipc.call(root, {"op": "snapshot"}, timeout=.8)
     verified = read_rows(root / "broker.db", "SELECT 1 FROM approvals WHERE target='desktop.verify' "
                          "AND state='done' LIMIT 1")
-    return dict(verified=bool(verified), online="windows" in snap, windows=snap.get("windows", []),
+    # No answer in time is not the same as not running: then its sign of life was there a moment ago.
+    busy = snap.get("outcome") == "unknown" or bool(snap.get("busy"))
+    return dict(verified=bool(verified), busy=busy, online=busy or "windows" in snap, windows=snap.get("windows", []), since=snap.get("since"),
                 stopped=(root / "STOP").exists(),
                 sessions=policy.sessions.overview(root / "managed"),
                 keys=read_rows(root / "passkeys.db",
@@ -317,7 +319,7 @@ def listener(panel):
                 body = json.loads(raw, object_pairs_hook=workflow.unique)
                 with panel.lock:
                     if time.monotonic() >= panel.deadline:
-                        return self.reply(403, {"error": "Reopen settings for a new session."})
+                        return self.reply(403, {"error": "This page expired. Open Voice Broker again with its icon, or from the terminal."})
                     if body["op"] != "status":
                         panel.deadline = time.monotonic() + TTL
                     result = panel.act(body)
@@ -334,7 +336,17 @@ def listener(panel):
     return BoundedHTTPServer(("127.0.0.1", 0), Handler)
 
 
-def open_panel(root, no_browser=False):
+def show(address, failed):
+    """Open the browser, and don't fail in silence: whoever clicked an icon has no terminal to look at."""
+    try:
+        opened = webbrowser.open(address)
+    except Exception:
+        opened = False
+    if not opened:
+        failed(f"Your browser did not open. Open this file in it, on this computer only:\n\n{address}")
+
+
+def open_panel(root, no_browser=False, failed=print):
     desktop.require_standard_user()
     panel = Panel(root)
     with listener(panel) as server:
@@ -349,7 +361,7 @@ def open_panel(root, no_browser=False):
             print("Open this private file on this computer only. Ctrl+C closes settings.", flush=True)
             print(link.as_uri(), flush=True)
             if not no_browser:
-                threading.Thread(target=webbrowser.open, args=(link.as_uri(),), daemon=True).start()
+                threading.Thread(target=show, args=(link.as_uri(), failed), daemon=True).start()
             while time.monotonic() < panel.deadline:
                 server.handle_request()
                 with panel.lock:

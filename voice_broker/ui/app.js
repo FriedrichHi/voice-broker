@@ -61,6 +61,7 @@ let token = "",
   profile = "",
   changes = null,
   busy = false,
+  lost = false,
   toastTimer,
   themeOverride;
 const setup = { workspace: "", ntfy: "", approval: "", topic: "", agents: [] };
@@ -91,7 +92,7 @@ async function api(op, data = {}) {
     body: JSON.stringify({ op, ...data }),
   });
   const result = await response.json();
-  if (!response.ok) throw Error(result.error || "Reopen settings from your terminal.");
+  if (!response.ok) throw Error(result.error || "Open Voice Broker again with its icon, or from the terminal.");
   return result;
 }
 const button = (id, text, kind = "", disabled = false) =>
@@ -180,9 +181,10 @@ const dirty = () => Object.keys(draft).some((k) => draft[k] !== s.prefs[k]);
 const save = () =>
   controls(button("save", "Save settings", "primary"), button("reset", "Discard edits")) +
   (s.online ? tip("Stop the broker before saving. Open windows close when it stops.") : "");
-function time(t) {
+function time(t, day = {}) {
   return (
-    new Date(t * 1000).toLocaleTimeString([], {
+    new Date(t * 1000).toLocaleString([], {
+      ...day,
       hour: "2-digit",
       minute: "2-digit",
       timeZone: s.prefs.clock === "UTC" ? "UTC" : undefined,
@@ -242,10 +244,11 @@ function overview() {
         .map((w) => row(esc(w.sessions.join(", ") || "All sessions"), "Until " + time(w.until)))
         .join("") +
         s.sessions.map((a) => row(esc(a.name), esc(a.agent), badge(a.status))).join("") +
-        (!s.windows.length && !s.sessions.length ? tip("No managed sessions or windows reported.") : "") +
+        (s.busy ? tip("The broker is busy, so windows may be open that this page can't show right now.", true) : "") +
+        (!s.busy && !s.windows.length && !s.sessions.length ? tip("No managed sessions or windows reported.") : "") +
         controls(
           button("refresh", "Refresh"),
-          s.windows.length ? button("close", "Close all windows", "danger") : "",
+          s.windows.length || s.busy ? button("close", "Close all windows", "danger") : "",
         ),
     ) +
     activity()
@@ -634,11 +637,17 @@ function theme() {
   $("#theme").innerHTML = icon(dark ? "sun" : "moon");
 }
 function service() {
+  if (lost) {
+    // What the page last heard may be long over, so it says nothing about the broker any more.
+    $("#service").innerHTML =
+      '<div><div class="line"><i class="dot"></i><strong>Connection lost</strong></div><small>This page no longer knows whether the broker runs. Open Voice Broker again with its icon, or from the terminal.</small></div>';
+    return;
+  }
   $("#service").innerHTML =
-    `<div class="line"><i class="dot ${s.online ? "on" : ""}"></i><strong>Broker ${s.online ? "online" : s.stopped ? "stopped" : "offline"}</strong></div>` +
+    `<div><div class="line"><i class="dot ${s.online ? "on" : ""}"></i><strong>${s.busy ? "Not answering right now" : s.online ? "Running" : s.stopped ? "Stopped" : "Not running"}</strong></div><small>${s.busy ? "It runs, but is busy. This page asks again in a few seconds." : s.online ? (s.since ? "Since " + esc(time(s.since, { day: "numeric", month: "short", year: "numeric" })) + ". " : "") + "Your assistants can ask it." : (s.stopped ? "You stopped it. " : "") + "No assistant can reach this computer through it."}</small></div>` +
     (s.online
       ? button("stop", "Stop broker", "danger")
-      : button("start", s.stopped ? "Enable & start" : "Start broker"));
+      : button("start", s.stopped ? "Start again" : "Start broker"));
 }
 function render() {
   theme();
@@ -820,9 +829,9 @@ async function act(id) {
     ],
     start: s.stopped
       ? [
-          "Enable this broker?",
+          "Start the broker again?",
           "This clears the stop switch and resumes any configured sign-in startup.",
-          "Enable & start",
+          "Start again",
         ]
       : null,
   };
@@ -926,11 +935,12 @@ async function init() {
   }
   if (demo) return;
   let failures = 0;
-  const timer = setInterval(async () => {
+  setInterval(async () => {
     if (busy) return;
     try {
       const data = await api("status");
       failures = 0;
+      lost = false;
       if (busy) return;
       if (s.prefs.events !== "off" && window.Notification?.permission === "granted") {
         const outcomes =
@@ -948,12 +958,16 @@ async function init() {
       }
       Object.assign(s, data);
       service();
-      if (page === "home" && !dirty() && !$("#modal").open && !$("#main").contains(document.activeElement))
+      // A field or button in use is left alone. The panel itself has the focus after every change of page.
+      const at = document.activeElement;
+      const using = at !== $("#main") && $("#main").contains(at);
+      if (page === "home" && !dirty() && !$("#modal").open && !using)
         render();
     } catch {
-      if (++failures < 3) return;
-      clearInterval(timer);
-      toast("Settings disconnected. Reopen from the terminal.");
+      if (++failures !== 3) return;       // said once; it goes on asking, so the page recovers by itself
+      lost = true;
+      service();
+      toast("This page lost its connection. Open Voice Broker again with its icon, or from the terminal.");
     }
   }, 8000);
 }

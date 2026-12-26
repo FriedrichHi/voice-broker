@@ -11,6 +11,9 @@ import uuid
 from voice_broker.server import MAX_LINE_BYTES, dispatch
 
 MAX_WAITING = 32
+BUSY = "Voice Broker is busy. This request was not sent. Try again in a few seconds."
+BUSY_QUESTION = ("Voice Broker is busy, so it could not be asked. Ask again in a few seconds, for a request with the same ID. "
+                 "Do not submit an earlier request again.")
 CLIENT_TIMEOUT = 13
 MAX_AGE = 3  # never start a request left in the queue by an absent broker
 
@@ -34,6 +37,7 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
     """Use a fresh private row per call. Never retry a submission on a lost answer."""
     path = root / "inbox.db"
     offline = {"outcome": "unavailable", "say": "Start voice-desktop serve in this profile."}
+    full = {"outcome": "unavailable", "busy": True, "say": BUSY if message.get("op") == "request" else BUSY_QUESTION}
     raw = json.dumps(message)
     if len(raw) > MAX_LINE_BYTES:
         return {"error": "Request too large"}
@@ -50,7 +54,8 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
                 "AND (SELECT count(*) FROM calls) < ?",
                 (key, now, raw, now - MAX_AGE, now + 1, MAX_WAITING))
             if not row.rowcount:
-                return offline
+                alive = db.execute("SELECT 1 FROM heartbeat WHERE stamp BETWEEN ? AND ?", (now - MAX_AGE, now + 1)).fetchone()
+                return full if alive else offline
             sent = True
             until = time.monotonic() + timeout
             while time.monotonic() < until:
@@ -69,12 +74,12 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
             "say": "No final answer. Use ops_check with the original ID or key. Do not resubmit."}
 
 
-def _reply(root, broker, ticket, raw):
+def _reply(root, broker, since, ticket, raw):
     try:
         message = json.loads(raw)
         if message == {"op": "snapshot"}:
-            answer = {"windows": [{"sessions": list(w["sessions"]), "until": w["until"]}
-                                  for w in broker._open_windows(broker.load_config())]}
+            answer = {"since": since, "windows": [{"sessions": list(w["sessions"]), "until": w["until"]}
+                                                for w in broker._open_windows(broker.load_config())]}
         else:
             answer = dispatch(broker, message)
     except (ValueError, RecursionError):
@@ -85,6 +90,7 @@ def _reply(root, broker, ticket, raw):
 
 def serve(root, broker, stop):
     """Session windows and phone decisions belong to this one broker, across MCP clients."""
+    since = time.time()
     with closing(connect(root)) as db, ThreadPoolExecutor(max_workers=8) as pool:
         db.executescript("""
             PRAGMA secure_delete=ON;
@@ -109,7 +115,7 @@ def serve(root, broker, stop):
                                      "AND created BETWEEN ? AND ? ORDER BY created LIMIT 1",
                                      (now - MAX_AGE, now + 1)).fetchone()
                     if row and db.execute("UPDATE calls SET body=NULL WHERE ticket=?", (row[0],)).rowcount:
-                        running.add(pool.submit(_reply, root, broker, *row))
+                        running.add(pool.submit(_reply, root, broker, since, *row))
                         continue
                 stop.wait(.07)
         finally:

@@ -12,7 +12,7 @@ git -C "$source" archive --prefix=source/ HEAD | tar -x -C "$work"
 "$work/build/bin/python" -m build --outdir "$work/dist" "$work/source" >"$work/build.log" 2>&1 || { tail -n 30 "$work/build.log"; exit 1; }
 ! grep -iE "warning: no files found|importable" "$work/build.log" || { echo "packaging warning"; exit 1; }
 tar -tzf "$work"/dist/*.tar.gz | sed 's|^[^/]*/||' | sort >"$work/packed"
-for file in docs/request.svg examples/broker.toml examples/worker.toml desktop/Windows.ps1 desktop/macOS.command LICENSE NOTICE.md SECURITY.md CHANGELOG.md; do
+for file in "Voice Broker.cmd" "Voice Broker.command" desktop/Linux.sh docs/request.svg examples/broker.toml examples/worker.toml desktop/Windows.ps1 desktop/macOS.command LICENSE NOTICE.md SECURITY.md CHANGELOG.md; do
   grep -qx "$file" "$work/packed" || { echo "missing in the source archive: $file"; exit 1; }
 done
 "$python" -m venv "$work/run"
@@ -34,5 +34,7 @@ PY
 test -s voice-broker-preview.html
 "$bin/voice-desktop" --profile "$work/profile" init
 "$bin/voice-desktop" --profile "$work/profile" clients >/dev/null
+"$bin/voice-desktop" --profile "$work/profile" icon "$work/icon.png"
+test -s "$work/icon.png"
 for name in voice-broker voice-ops voice-passkey; do test -x "$bin/$name"; done
 echo "PASS package check"

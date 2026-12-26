@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import threading
 
@@ -16,6 +17,8 @@ from voice_broker.notify import NtfyNotifier, send_link
 from voice_broker.passkey import Passkeys
 from voice_broker.server import BoundedHTTPServer, decide_handler, listener_address, start_escalator
 from voice_broker.store import Store
+
+EMPTY_PROFILE = '{"format":1}\n'
 
 
 def location():
@@ -49,7 +52,8 @@ def initialize(root):
         raise ValueError("Windows requires Python 3.13 or newer")
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     check(root)
-    (root / "desktop.json").write_text('{"format":1}\n', encoding="utf-8")
+    with (root / "desktop.json").open("x", encoding="utf-8") as file:
+        file.write(EMPTY_PROFILE)
 
 
 def require_standard_user():
@@ -159,8 +163,61 @@ def client_config(root):
             f'    args: {json.dumps(args, ensure_ascii=False)}\n    trust: untrusted')
 
 
+def tell(text):
+    """A window for people who started this with a click and have no terminal to read."""
+    print(text, file=sys.stderr)
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "Voice Broker", 0x40)
+        return
+    if sys.platform == "darwin":
+        ways = [["osascript", "-e", "on run argv", "-e",
+                 'display dialog (item 1 of argv) with title "Voice Broker" buttons {"OK"} default button 1',
+                 "-e", "end run", text]]
+    else:
+        ways = [["zenity", "--info", "--no-markup", "--title=Voice Broker", "--text=" + text],
+                ["kdialog", "--title", "Voice Broker", "--msgbox", text],
+                ["notify-send", "--", "Voice Broker", text]]
+    for command in ways:
+        try:
+            if not subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode:
+                return
+        except OSError:
+            continue
+
+
+def open_app(root):
+    """What the icon does: make the profile if there is none, then open the settings page."""
+    from voice_broker.dashboard import open_panel
+    try:
+        require_standard_user()
+        if not root.exists():
+            initialize(root)
+        check(root)
+        settings = root / "desktop.json"
+        if not settings.is_file() or not settings.stat().st_size:
+            # The very first start was cut off. Go on only if there is nothing yet that could be lost.
+            if any(root.iterdir()):
+                raise ValueError("Its settings file desktop.json is missing or empty. Move the folder below to another "
+                                 "place, then start again. You then set up your phone anew.")
+            with settings.open("x", encoding="utf-8") as file:   # never over settings that came back meanwhile
+                file.write(EMPTY_PROFILE)
+        open_panel(root, failed=tell)
+    except (OSError, ValueError, RuntimeError) as exc:
+        why = str(exc) if type(exc) in (ValueError, RuntimeError) else f"The profile folder can't be used ({type(exc).__name__})."
+        tell(f"Voice Broker could not open.\n\n{why}\n\nIts settings are in {root}")
+        return 1
+
+
 def run(args):
     root, cmd = args.profile, args.command
+    if cmd == "open":
+        return open_app(root)
+    if cmd == "icon":
+        from voice_broker import icon
+        args.file.write_bytes(icon.ico() if args.file.suffix == ".ico" else icon.png(256))
+        return None
     if cmd == "init":
         initialize(root)
         print(f"Private local profile created at {root}")
@@ -230,10 +287,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=location())
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("init", "serve", "mcp", "clients", "doctor", "stop", "enable", "enrol", "devices"):
+    for name in ("open", "init", "serve", "mcp", "clients", "doctor", "stop", "enable", "enrol", "devices"):
         sub.add_parser(name)
     sub.add_parser("settings").add_argument("--no-browser", action="store_true")
     sub.add_parser("remove").add_argument("id")
+    sub.add_parser("icon").add_argument("file", type=Path)
     setup = sub.add_parser("configure")
     setup.add_argument("--workspace", type=Path, required=True)
     setup.add_argument("--agent", action="append", choices=("codex", "hermes"), required=True)

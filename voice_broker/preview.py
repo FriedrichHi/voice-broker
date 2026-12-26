@@ -13,7 +13,7 @@ UI = Path(__file__).parent / "ui"
 def build():
     origin = "https://notify.example.org"
     topic = "voice-sample"
-    data = dict(online=False, windows=[], stopped=False, sessions=[], keys=[], recent=[],
+    data = dict(online=False, busy=False, since=None, windows=[], stopped=False, sessions=[], keys=[], recent=[],
                 schema=workflow.FIELDS, presets=workflow.PRESETS, prefs=workflow.DEFAULTS,
                 revision=0, portable=list(workflow.PORTABLE), platform="darwin", agents=[],
                 available=dict(git=True, codex=True, hermes=True), phone=None, workspace="", missing=[], pending=None,
