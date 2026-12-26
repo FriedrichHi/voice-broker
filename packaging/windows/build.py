@@ -103,7 +103,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--collect", action="store_true")
-    parser.add_argument("--trial", action="store_true", help="also two installers that go wrong on purpose, for try.ps1")
+    parser.add_argument("--trial", action="store_true", help="also three installers that go wrong on purpose, for try.ps1")
     args = parser.parse_args()
     folder = args.folder.resolve()
     collect(folder)
@@ -112,6 +112,7 @@ def main():
     if args.trial:
         compile_installer(folder, "/DTrial=halfway", "/DFailHalfway")     # stops after the files were copied
         compile_installer(folder, "/DTrial=blind", "/DNoLook")            # can't see which programs run
+        compile_installer(folder, "/DTrial=late", "/DAgentLate")          # sees an agent only at the second look
 
 
 if __name__ == "__main__":

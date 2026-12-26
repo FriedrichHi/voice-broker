@@ -29,6 +29,8 @@ DisableWelcomePage=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 WizardStyle=modern dynamic
+; Tall enough for the whole summary.
+WizardSizePercent=130,150
 SetupIconFile={#Files}\program\voice-broker.ico
 WizardImageFile={#Files}\panel.png
 WizardSmallImageFile={#Files}\small.png
@@ -122,6 +124,9 @@ type
 
 var
   WasRunning, SetAside, Finished: Boolean;
+#ifdef AgentLate
+  Looks: Integer;
+#endif
 
 function Inside(Path, Folder: String): Boolean;
 begin
@@ -145,6 +150,13 @@ begin
   try
 #ifdef NoLook
     RaiseException('only for the trial');
+#endif
+#ifdef AgentLate
+    Looks := Looks + 1;                                    { only for the trial: an agent begins after the first look }
+    if Looks > 1 then begin
+      Result := AgentWorks;
+      Exit;
+    end;
 #endif
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\CIMV2');
@@ -236,13 +248,15 @@ begin
     (CompareText(RemoveBackslashUnlessRoot(Known), RemoveBackslashUnlessRoot(Folder)) = 0);
 end;
 
-{ Takes back what an update began: the old program is there again as it was. }
-procedure PutBack;
+{ Takes back what an update began: the old program is there again as it was.
+  "program.before" is always a whole program. It only has this name while an update is unfinished. }
+function PutBack: Boolean;
 begin
   LookAtPrograms(True);
   if DirExists(Part('')) and not DelTree(Part(''), True, True, True) then
     Log('Could not remove the unfinished program');
-  if RenameFile(Part('.before'), Part('')) then
+  Result := RenameFile(Part('.before'), Part(''));
+  if Result then
     Log('The old version is back')
   else
     Log('Could not put the old version back');
@@ -260,7 +274,8 @@ begin
   { Without a program of ours there is nothing that could run. }
   if DirExists(Part('')) or DirExists(Part('.before')) then Result := StopAll;
   if Result = '' then begin
-    { Left over when the computer went off in the middle of an update. }
+    { Left over when the computer went off: the rest of an old version, or an update that never got to its end. }
+    if DirExists(Part('.old')) then DelTree(Part('.old'), True, True, True);
     if DirExists(Part('.before')) then PutBack;
     if DirExists(Part('')) then begin
       SetAside := RenameFile(Part(''), Part('.before'));
@@ -276,7 +291,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
     Finished := True;
-    if SetAside then DelTree(Part('.before'), True, True, True);
+    { Its name goes first, in one step. A half deleted "program.before" could be taken for the way back. }
+    if SetAside and RenameFile(Part('.before'), Part('.old')) then DelTree(Part('.old'), True, True, True);
     StartAgain;
   end;
 end;
@@ -285,8 +301,11 @@ end;
 procedure DeinitializeSetup;
 begin
   if SetAside and not Finished then begin
-    PutBack;
-    StartAgain;
+    if PutBack then
+      StartAgain
+    else
+      SuppressibleMsgBox('The update did not finish, and the old version could not be put back. Voice Broker does not work right now.' + #13#10 + #13#10 +
+        'Your settings and records were not touched. Restart the computer, then run this installer again.', mbError, MB_OK, IDOK);
   end;
 end;
 
@@ -374,7 +393,8 @@ begin
       RegDeleteValue(HKCU, RUN_KEY, 'VoiceBroker');
     RemoveIcon('{userprograms}');
     RemoveIcon('{userdesktop}');
-    if DirExists(Part('.before')) then DelTree(Part('.before'), True, True, True);
+    DelTree(Part('.before'), True, True, True);
+    DelTree(Part('.old'), True, True, True);
   end;
   if CurUninstallStep = usDone then begin
     Settings := ExpandConstant('{localappdata}\VoiceBroker');

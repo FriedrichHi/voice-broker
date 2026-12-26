@@ -65,6 +65,17 @@ Assert ((Install) -eq 0) 'the real installer goes over it'
 Remove
 Assert (Wait-For { !(Test-Path $app) }) 'and can be removed'
 
+# An agent that begins after the first look, and before anything is removed.
+Assert ((Install (Join-Path $Trials 'trial-late.exe')) -eq 0) 'installs once more'
+Remove
+Start-Sleep 5
+$uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1'
+& $python -I -c "import voice_broker.server, mcp, webauthn"
+Assert ($LASTEXITCODE -eq 0 -and (Test-Path $icon) -and (Test-Path $uninstall)) 'removing stops when an agent begins late, and everything is still there'
+Assert ((Install) -eq 0) 'the real installer goes over it again'
+Remove
+Assert (Wait-For { !(Test-Path $app) }) 'and can be removed again'
+
 Assert ((Install) -eq 0) 'installs without showing anything'
 Assert ((Test-Path $python) -and (Test-Path $icon)) 'the program and its icon in the Start menu are there'
 Assert (!(Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Voice Broker.lnk'))) 'no icon on the desktop unless chosen'
@@ -105,8 +116,10 @@ Start-Sleep 1
 # An update that breaks off halfway must leave the old program as it was.
 $before_one = Join-Path $app 'program\before.txt'
 Set-Content $before_one 'the version from before'
+New-Item -ItemType Directory (Join-Path $app 'program.old') | Out-Null
+Set-Content (Join-Path $app 'program.old\half.txt') 'the rest of an even older one'
 Assert ((Install (Join-Path $Trials 'trial-halfway.exe')) -ne 0) 'an update that breaks off says so'
-Assert ((Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.before'))) 'the old program is back in its place'
+Assert ((Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.before')) -and !(Test-Path (Join-Path $app 'program.old'))) 'the old program is back in its place'
 Assert (Wait-For { Test-Broker }) 'and it runs again'
 Assert (Test-Path $icon) 'with its icon'
 $assistant = [Diagnostics.Process]::Start($info)
