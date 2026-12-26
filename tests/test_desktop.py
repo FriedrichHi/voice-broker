@@ -379,6 +379,7 @@ def test_no_attempt_begins_after_the_time_is_up(monkeypatch, start, setting_take
     with pytest.raises(sqlite3.OperationalError if tries else TimeoutError):
         ipc.when_free(Db(), 2.5, step)
     assert len(began) == tries and all(at < 2.5 for at in began)
+    assert not tries or clock[0] <= 2.5 + setting_takes + .001   # the moment between setting the limit and starting
 
 
 def test_two_clients_share_one_broker(root):

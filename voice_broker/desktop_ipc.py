@@ -48,7 +48,8 @@ def wait_at_most(db, seconds):
 
 def when_free(db, until, step):
     """Do one step on the mailbox, again and again while it is locked. No attempt begins once `until` has
-    come, and none waits for the lock beyond it."""
+    come, and each may wait for the lock for the time that was left when its limit was set. So it can end
+    later than `until` by the moment that setting the limit takes."""
     problem = TimeoutError("no time left for the mailbox")
     while True:
         wait_at_most(db, until - time.monotonic())
