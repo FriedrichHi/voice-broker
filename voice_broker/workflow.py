@@ -4,6 +4,8 @@ import os
 import re
 import secrets
 
+from voice_broker.problems import Problem, UNCHANGED
+
 FORMAT = "voice-broker/workflow/v1"
 # First item is the default. No user-authored strings, paths or executable settings.
 PORTABLE = {
@@ -46,9 +48,18 @@ FIELDS = {**PORTABLE, **LOCAL}
 DEFAULTS = {k: v[0] if isinstance(v, list) else v for k, v in FIELDS.items()}
 
 
+MODEL = ("This model name can't be used.", "Use letters, digits, dots, dashes or underscores, without spaces.")
+WRONG = {
+    "quiet": ("Quiet hours need a beginning and an end that differ.", "Fill in both times, or empty both."),
+    "note": ("This text is too long, or contains characters that can't be passed on.", "Use up to 500 normal characters."),
+    "codexModel": MODEL, "hermesModel": MODEL,
+}
+
+
 def validate(values, schema=FIELDS):
     if not isinstance(values, dict) or set(values) != set(schema):
-        raise ValueError("Missing or unexpected settings. Use a complete v1 file.")
+        raise Problem("These settings are incomplete, or contain something this version doesn't know.",
+                      "Save them to a file again with the same version of Voice Broker.", field="file", kept=UNCHANGED)
     for name, options in schema.items():
         value = values[name]
         if isinstance(options, list):
@@ -63,7 +74,8 @@ def validate(values, schema=FIELDS):
         else:
             valid = not value or re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}", value)
         if not valid:
-            raise ValueError("Invalid option for " + name)
+            raise Problem(*WRONG.get(name, ("One of these settings has a value that doesn't exist.", "Choose one from the list.")),
+                          field=name, detail="value of " + name, kept=UNCHANGED)
     return dict(values)
 
 
@@ -100,10 +112,13 @@ def export(values):
 
 def preview(text, current):
     if not isinstance(text, str) or len(text.encode()) > 8192:
-        raise ValueError("Use a profile of 8 KB or less")
-    doc = json.loads(text, object_pairs_hook=unique)
+        raise Problem("This file is too big to be Voice Broker settings.", "Choose the file that Voice Broker saved.", field="file", kept=UNCHANGED)
+    try:
+        doc = json.loads(text, object_pairs_hook=unique)
+    except ValueError:
+        raise Problem("This file can't be read.", "Choose the file that Voice Broker saved.", field="file", kept=UNCHANGED) from None
     if not isinstance(doc, dict) or set(doc) != {"format", "preferences"} or doc["format"] != FORMAT:
-        raise ValueError("Expected a Voice Broker v1 workflow")
+        raise Problem("This isn't a Voice Broker settings file.", "Choose the file that Voice Broker saved.", field="file", kept=UNCHANGED)
     return validate({**current, **validate(doc["preferences"], PORTABLE)})
 
 

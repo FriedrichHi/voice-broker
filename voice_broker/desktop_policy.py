@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from voice_broker import config, workflow
+from voice_broker.problems import Problem, UNCHANGED
 from voice_broker.runner import Result
 from voice_broker.workers import managed_sessions as sessions
 
@@ -20,13 +21,24 @@ from voice_broker.workers import managed_sessions as sessions
 LISTEN = "http://127.0.0.1:8790"  # the only address the phone proxy forwards to
 
 
-def origin(value):
-    if not isinstance(value, str) or not value.startswith("https://"):
-        raise ValueError("Use an HTTPS address like https://phone.example.org")
+NAMES = {"git": "Git", "codex": "Codex", "hermes": "Hermes"}
+
+
+def origin(value, field=""):
+    if not isinstance(value, str) or not value.strip():
+        raise Problem("This address is missing.", "Enter it in full, for example https://phone.example.org.", field=field, kept=UNCHANGED)
+    if not value.startswith("https://"):
+        raise Problem("This address isn't protected.", "It has to start with https://, for example https://phone.example.org.",
+                      field=field, kept=UNCHANGED)
     try:
         return config.phone_origin(value)
     except config.ConfigError as exc:
-        raise ValueError(f"Check the address: {exc}") from None
+        if "loopback" in str(exc):
+            raise Problem("This address leads your phone back to itself.",
+                          "Enter the address under which your phone reaches this computer.", field=field, kept=UNCHANGED) from None
+        raise Problem("This address can't be used.",
+                      "Enter only https:// and the name, for example https://phone.example.org, with nothing after it.",
+                      field=field, kept=UNCHANGED) from None
 
 
 def npm_codex(wrapper, machine):
@@ -56,22 +68,28 @@ def discover(name):
         if wrapper:
             exe = npm_codex(wrapper, platform.machine())
     if not exe or not Path(exe).is_absolute():
-        raise ValueError(f"Cannot locate native {name} on PATH")
+        raise Problem(f"{NAMES.get(name, name)} isn't installed, or Voice Broker can't find it.",
+                      "Install it, then close this page and open Voice Broker again.", field="agents", action="get-" + name,
+                      detail=f"no {name} on PATH", kept=UNCHANGED)
     return str(Path(exe).absolute())
 
 
 def check_tools(tools, agents=None):
     """Check the programs that will be used: Git and the given agents (all configured ones by default)."""
     if not tools.keys() <= {"git", "codex", "hermes"} or "git" not in tools or len(tools) < 2:
-        raise ValueError("Choose Codex or Hermes and provide Git")
+        raise Problem("There is nothing to work with yet.", "Choose Codex or Hermes. Git has to be installed as well.", field="agents", kept=UNCHANGED)
     if agents is not None:
         tools = {name: tools[name] for name in {"git", *agents}}
     for name, location in tools.items():
         path = Path(location)
         if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
-            raise ValueError(f"Check the installed {name} executable")
+            raise Problem(f"{NAMES[name]} is no longer where it was when you set it up.",
+                          f"Install {NAMES[name]} there again, or switch it off under Agents.", field="agents",
+                          detail=f"{name} missing or not executable", kept=UNCHANGED)
         if os.name == "nt" and (path.suffix.lower() != ".exe" or len(path.drive) != 2):
-            raise ValueError("Use local native executables on Windows")
+            raise Problem(f"The {NAMES[name]} that was found can't be used.",
+                          "Voice Broker needs the .exe version of it on this computer's own drive.", field="agents",
+                          detail=f"{name} is not a local .exe", kept=UNCHANGED)
 
 
 def actions(agents, workspace):
@@ -132,7 +150,12 @@ def load(root):
         if repo == root or repo in root.parents or root in repo.parents:
             raise ValueError("Keep the repository separate from the desktop profile")
         sessions.configure(root, repo, {n: p for n, p in settings["tools"].items() if n in agents | {"git"}}, prefs)
-        workspace = sessions.validate_folder(repo.as_posix(), None).as_posix()
+        try:
+            workspace = sessions.validate_folder(repo.as_posix(), None).as_posix()
+        except (OSError, ValueError):
+            raise Problem("Your project folder is no longer there, or doesn't use Git any more.",
+                          "Bring it back to the same place, then start again. For another folder, set up a new profile.",
+                          kept="Your settings are unchanged.", action="again", detail="project folder check failed") from None
         if not workspace.isprintable() or "|" in workspace or len(workspace) > 400:
             raise ValueError("The repository path cannot be represented safely")
     else:

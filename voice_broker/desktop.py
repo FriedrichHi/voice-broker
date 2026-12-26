@@ -141,7 +141,8 @@ def serve(root):
             try:
                 http = BoundedHTTPServer(listener_address(cfg.listen), decide_handler(broker))
             except OSError as exc:
-                raise RuntimeError("Cannot listen on 127.0.0.1 port 8790. Check for another broker.") from exc
+                raise RuntimeError("Another program is using port 8790 on this computer, perhaps a second Voice Broker. "
+                                   "Close it, then start again.") from exc
             threading.Thread(target=http.serve_forever, daemon=True).start()
         stop = start_escalator(broker)
         try:
@@ -283,7 +284,7 @@ def run(args):
         print("Check the private phone notification.")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=location())
     sub = parser.add_subparsers(dest="command", required=True)
@@ -298,7 +299,7 @@ def main():
     for name in ("approval", "ntfy", "topic"):
         setup.add_argument("--" + name, required=True)
     try:
-        return run(parser.parse_args())
+        return run(parser.parse_args(argv))
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, RuntimeError) as exc:

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import ssl
 import subprocess
 import sys
 import threading
@@ -19,15 +20,23 @@ import webbrowser
 
 import segno
 
-from voice_broker import desktop, desktop_ipc as ipc, desktop_policy as policy, workflow
+from voice_broker import autostart, desktop, desktop_ipc as ipc, desktop_policy as policy, workflow
 from voice_broker.notify import _NoRedirect
+from voice_broker.problems import Problem, UNCHANGED
 from voice_broker.server import BoundedHTTPServer
 
 UI = Path(__file__).parent / "ui"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript"), "/ntfy.yaml": ("ntfy.yaml", "text/plain")}
+          "/app.js": ("app.js", "text/javascript"), "/words.js": ("words.js", "text/javascript"),
+          "/ntfy.yaml": ("ntfy.yaml", "text/plain")}
 TTL = 1800
 MAX_SETTINGS_BYTES = 32768
+CODE_SECONDS, CODE_TRIES, CODE_PAUSE = 300, 5, 30
+START_SECONDS = 20          # a slow computer may need a while to load the program
+STOP_SECONDS = 10
+LOG = "broker.log"          # what the running broker says; written anew at every start
+LOG_SHOWN = 20000
+NOT_SAVED = "No code was sent and nothing was saved."
 
 
 def revision(prefs):
@@ -80,50 +89,186 @@ def state(root):
                 agents=sorted(set(settings.get("tools", {})) - {"git"}),
                 missing=sorted(n for n, path in settings.get("tools", {}).items() if not usable(path)),
                 workspace=settings.get("workspace", ""), phone=settings.get("phone"),
-                topic="voice-" + secrets.token_hex(12))
+                port=policy.LISTEN.rpartition(":")[2], topic="voice-" + secrets.token_hex(12))
 
 
 def topic_address(body):
-    ntfy, topic = policy.origin(body["ntfy"]), body["topic"]
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", topic):
-        raise ValueError("Use letters, digits, underscores or dashes for the topic.")
+    ntfy, topic = policy.origin(body["ntfy"], "ntfy"), body["topic"]
+    if not isinstance(topic, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", topic):
+        raise Problem("This topic name can't be used.",
+                      "Use letters, digits, underscores or dashes, without spaces, up to 64 of them.", field="topic", kept=UNCHANGED)
     return ntfy + "/" + topic
 
 
-def send_code(address, token, code):
+def no_answer(error):
+    """Why a server couldn't be reached, in words. The detail names the kind of error and nothing else."""
+    reason = getattr(error, "reason", error)
+    detail = type(reason).__name__
+    if isinstance(reason, ssl.SSLError):
+        return Problem("This computer doesn't trust your ntfy server's certificate.",
+                       "Check that the address is right and that the certificate is valid for it.",
+                       kept=NOT_SAVED, field="ntfy", action="again", detail=detail)
+    if isinstance(reason, TimeoutError):
+        return Problem("Your ntfy server took too long to answer.", "Check whether it is running, then try again.",
+                       kept=NOT_SAVED, field="ntfy", action="again", detail=detail)
+    return Problem("Your ntfy server can't be reached.",
+                   "Check the address, whether the server is running, and whether this computer is online.",
+                   kept=NOT_SAVED, field="ntfy", action="again", detail=detail)
+
+
+def answered_with(status, where, asked):
+    """An answer that isn't the hoped-for one."""
+    if status >= 500:
+        return Problem("Your ntfy server has a problem of its own.", "Look at its log, or try again in a minute.",
+                       kept=NOT_SAVED, field="ntfy", action="again", detail=f"HTTP {status} {asked}")
+    if where == "token":
+        return Problem("Your ntfy server didn't accept the access token.",
+                       "Create a token for a user who may write to this topic, and paste it again.",
+                       kept=NOT_SAVED, field="secret", detail=f"HTTP {status} {asked}")
+    return Problem("This doesn't look like a protected ntfy server.",
+                   "Check the address. It should lead straight to your ntfy server, without a detour to another page.",
+                   kept=NOT_SAVED, field="ntfy", detail=f"HTTP {status} {asked}")
+
+
+def check_private(address):
+    """Ask for the topic without a login. Only a server that refuses keeps strangers out."""
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         with opener.open(address + "/json?poll=1&since=latest", timeout=3):
-            raise ValueError("Anonymous reading is enabled. Restrict access before pairing.")
+            raise Problem("Anybody can read this topic without signing in.",
+                          "Switch that off on your ntfy server first. Otherwise strangers could read your requests and approve them.",
+                          kept=NOT_SAVED, field="topic", detail="anonymous read allowed")
     except urllib.error.HTTPError as error:
         error.close()
         if error.code not in (401, 403):
-            raise ValueError("Could not verify topic privacy. Check the ntfy address.") from None
+            raise answered_with(error.code, "server", "when asked for the topic") from None
+    except (OSError, ValueError) as error:
+        if isinstance(error, Problem):
+            raise
+        raise no_answer(error) from None
+    return opener
+
+
+def send_code(address, token, code):
+    opener = check_private(address)
     origin, topic = address.rsplit("/", 1)
     data = json.dumps(dict(topic=topic, title="Voice Broker setup",
                            message=f"Enter {code} on your computer within five minutes.")).encode()
     request = urllib.request.Request(origin, data=data, headers={
         "Authorization": "Bearer " + token, "Content-Type": "application/json"})
-    with opener.open(request, timeout=4) as response:
-        if response.status != 200:
-            raise ValueError("Check your publish token and topic.")
+    try:
+        with opener.open(request, timeout=4) as response:
+            if response.status != 200:
+                raise answered_with(response.status, "token", "when sending")
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise answered_with(error.code, "token", "when sending") from None
+    except (OSError, ValueError) as error:
+        if isinstance(error, Problem):
+            raise
+        raise no_answer(error) from None
+
+
+def check_folder(body, root):
+    """The project folder, checked in the order in which a person can fix things."""
+    given = body["workspace"]
+    if not isinstance(given, str) or not given.strip():
+        raise Problem("Voice Broker needs a project folder.", "Enter the full path of a folder that uses Git.", field="workspace", kept=UNCHANGED)
+    repo = Path(given.strip())
+    example = r"C:\Projects\sample" if os.name == "nt" else "/home/you/projects/sample"
+    if not repo.is_absolute():
+        raise Problem("This isn't a full path.", f"Start at the top, for example {example}.", field="workspace", kept=UNCHANGED)
+    if repo == root or root in repo.parents or repo in root.parents:
+        raise Problem("This folder contains Voice Broker's own settings.", "Choose a separate project folder.", field="workspace", kept=UNCHANGED)
+    try:
+        policy.sessions.validate_folder(repo.as_posix(), None, expected=repo)
+    except (OSError, ValueError):
+        if not repo.is_dir():
+            raise Problem("There is no folder at this path.", "Check the spelling, or create the folder first.",
+                          field="workspace", kept=UNCHANGED) from None
+        if not (repo / ".git").is_dir():
+            raise Problem("This folder doesn't use Git yet.",
+                          "Choose the main folder of a Git project, or open a terminal in this folder and run: git init",
+                          field="workspace", kept=UNCHANGED) from None
+        raise Problem("This folder can't be used, because it is a link, on a network drive, or belongs to somebody else.",
+                      "Choose a normal folder of your own on this computer.", field="workspace", kept=UNCHANGED) from None
+    return repo
+
+
+def check_agents(body):
+    agents = body["agents"]
+    if not isinstance(agents, list) or not agents or not set(agents) <= {"hermes", "codex"}:
+        raise Problem("No agent is selected.", "Choose Codex, Hermes or both.", field="agents", kept=UNCHANGED)
+    tools = {n: policy.discover(n) for n in set(agents) | {"git"}}
+    policy.check_tools(tools)
+    return agents, tools
+
+
+def last_words(root):
+    """The last line the broker wrote before it stopped."""
+    try:
+        lines = [line.strip() for line in (root / LOG).read_text(encoding="utf-8", errors="replace").splitlines()]
+    except OSError:
+        return ""
+    return next((line for line in reversed(lines) if line), "")
 
 
 def start(root):
     with ipc.owner(root):
         policy.load(root)
         (root / "STOP").unlink(missing_ok=True)
-        subprocess.Popen([sys.executable, "-I", "-m", "voice_broker.desktop",
-                          "--profile", str(root), "serve"], cwd=Path.home(),
-                         env=policy.sessions.desktop_environment(), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=os.name != "nt",
-                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    for _ in range(25):
+        with os.fdopen(os.open(root / LOG, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "wb") as log:
+            proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-m", "voice_broker.desktop",
+                                     "--profile", str(root), "serve"], cwd=Path.home(),
+                                    env=policy.sessions.desktop_environment(), stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=log,
+                                    start_new_session=os.name != "nt",
+                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    until = time.monotonic() + START_SECONDS
+    while time.monotonic() < until:
         if "windows" in ipc.call(root, {"op": "snapshot"}, timeout=.4):
             return
+        if proc.poll() is not None:
+            raise Problem("Voice Broker stopped right after starting.", last_words(root) or "Open the log below for the reason.",
+                          kept="Your settings are unchanged.", action="log", detail=f"exit code {proc.returncode}")
         time.sleep(.1)
-    raise ValueError("Start unconfirmed. Refresh or run voice-desktop serve to see diagnostics.")
+    raise Problem("Voice Broker is taking longer than usual to start.",
+                  "It may still be on its way. Wait a moment, then refresh.", kept="Your settings are unchanged.", action="refresh")
+
+
+def size(path):
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
+def places(root):
+    """Everything Voice Broker keeps on this computer. The ids are what `reveal` accepts."""
+    found = json.loads((root / "desktop.json").read_bytes())
+    rows = [("settings", root, None), ("requests", root / "broker.db", True), ("audit", root / "audit.jsonl", True),
+            ("sessions", root / "managed", None), ("log", root / LOG, True), ("program", Path(sys.prefix), None)]
+    if found.get("workspace"):
+        rows.append(("workspace", Path(found["workspace"]), None))
+    return [dict(id=name, path=str(path), there=path.exists(), size=size(path) if is_file else None)
+            for name, path, is_file in rows]
+
+
+def reveal(root, name):
+    """Show one of our own places in the file manager. The page can only name it, never give a path."""
+    path = next((Path(p["path"]) for p in places(root) if p["id"] == name), None)
+    if path is None:
+        raise ValueError("Unknown place")
+    folder = path if path.is_dir() else path.parent
+    try:
+        if os.name == "nt":
+            os.startfile(folder)
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as error:
+        raise Problem("Your file manager didn't open.", "Copy the path and open it yourself.",
+                      detail=type(error).__name__, kept=UNCHANGED) from None
 
 
 class Panel:
@@ -140,41 +285,57 @@ class Panel:
         if self.pending and self.pending.expires <= time.monotonic():
             self.pending = None
 
-    def prepare(self, body):
+    def unpaired(self):
         if json.loads((self.root / "desktop.json").read_bytes()) != {"format": 1}:
-            raise ValueError("This profile is already paired.")
+            raise Problem("This computer is already set up with a phone.",
+                          "To use another phone connection or folder, set up a new profile. The guide says how.", kept=UNCHANGED)
+
+    def prepare(self, body):
+        self.unpaired()
+        repo = check_folder(body, self.root)
+        agents, tools = check_agents(body)
         address = topic_address(body)
+        approval = policy.origin(body["approval"], "approval")
         token = body["token"]
-        if not re.fullmatch(r"[A-Za-z0-9._~-]{8,512}", token):
-            raise ValueError("Check your ntfy publish token.")
-        repo = Path(body["workspace"])
-        if not repo.is_absolute() or repo == self.root or self.root in repo.parents or repo in self.root.parents:
-            raise ValueError("Choose an absolute path to a separate disposable Git checkout.")
-        agents = body["agents"]
-        if not isinstance(agents, list) or not agents or not set(agents) <= {"hermes", "codex"}:
-            raise ValueError("Select an installed agent.")
-        tools = {n: policy.discover(n) for n in set(agents) | {"git"}}
-        policy.check_tools(tools)
-        try:
-            policy.sessions.validate_folder(repo.as_posix(), None, expected=repo)
-        except (OSError, ValueError):
-            raise ValueError("Choose a local Git checkout without links and with a .git directory.") from None
+        if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{8,512}", token):
+            raise Problem("The access token is missing or incomplete.",
+                          "Copy the whole token from your ntfy server. It usually starts with tk_.", field="secret", kept=UNCHANGED)
         # Everything that will be saved is fixed here, before the code goes out. The page shows this
         # summary, not its own form, and has to name its revision to confirm it.
-        args = SimpleNamespace(approval=policy.origin(body["approval"]), ntfy=policy.origin(body["ntfy"]),
+        args = SimpleNamespace(approval=approval, ntfy=policy.origin(body["ntfy"], "ntfy"),
                                topic=body["topic"], agent=agents, workspace=repo, tools=tools)
         if args.approval == args.ntfy:
-            raise ValueError("Use separate approval and ntfy origins.")
-        if time.monotonic() < self.next_send:
-            raise ValueError("Wait 30 seconds before sending another code.")
+            raise Problem("Both addresses are the same.",
+                          "Your approval page needs an address of its own, separate from the ntfy server.", field="approval", kept=UNCHANGED)
+        wait = self.next_send - time.monotonic()
+        if wait > 0:
+            raise Problem("A code was sent just now.", f"Wait {int(wait) + 1} seconds, then send another one.", action="again", kept=UNCHANGED)
         with ipc.owner(self.root):
             self.pending = None
         # The final configure operation takes the lock again and rechecks the empty profile.
         code = f"{secrets.randbelow(1000000):06d}"
         send_code(address, token, code)
-        self.next_send = time.monotonic() + 30
-        self.pending = SimpleNamespace(args=args, token=token, code=code, left=5,
-                                       revision=secrets.token_hex(16), expires=time.monotonic() + 300)
+        self.next_send = time.monotonic() + CODE_PAUSE
+        self.pending = SimpleNamespace(args=args, token=token, code=code, left=CODE_TRIES,
+                                       revision=secrets.token_hex(16), expires=time.monotonic() + CODE_SECONDS)
+
+    def check(self, body):
+        """One step of the setup by itself, so that the page can show what is done and what isn't.
+        `prepare` checks everything again: this decides nothing."""
+        part = body["part"]
+        if part == "prefs":
+            workflow.validate(body["prefs"])
+            return {}
+        self.unpaired()
+        if part == "folder":
+            check_folder(body, self.root)
+        elif part == "agents":
+            check_agents(body)
+        elif part == "server":
+            check_private(topic_address(body))
+        else:
+            raise ValueError("Unknown check")
+        return {}
 
     def awaiting(self):
         """The setup that waits for its code, without the code and the token."""
@@ -208,14 +369,21 @@ class Panel:
         if op == "pair":
             p = self.pending
             if not p:
-                raise ValueError("Request a new code.")
+                raise Problem("There is no code waiting any more.", "Request a new code. Codes work for five minutes.",
+                              kept="Nothing was saved.", action="cancel")
             if body.get("revision") != p.revision:
-                raise ValueError("This setup was changed or replaced. Start over and request a new code.")
+                raise Problem("This setup was changed or replaced in another window.", "Start over and request a new code.",
+                              kept="Nothing was saved.", action="cancel")
             p.left -= 1
             if p.left == 0:
                 self.pending = None
             if not secrets.compare_digest(p.code, body["code"]):
-                raise ValueError("That code did not match." if p.left else "Request a new code.")
+                if not p.left:
+                    raise Problem("That code doesn't match either, and it was the last try.", "Request a new code.",
+                                  kept="Nothing was saved.", action="cancel")
+                raise Problem("That code doesn't match.",
+                              f"Use the newest message on your phone. {p.left} {'try' if p.left == 1 else 'tries'} left.",
+                              kept="Nothing was saved.", field="code")
             self.pending = None
             desktop.configure(root, p.args, token=p.token, tools=p.args.tools)
         elif op == "export":
@@ -224,7 +392,7 @@ class Panel:
             try:
                 return {"text": (root / "previous-workflow.json").read_text(encoding="utf-8")}
             except FileNotFoundError:
-                raise ValueError("No previous settings yet.") from None
+                raise Problem("No previous settings yet.", "They are kept from your first import on.", kept=UNCHANGED) from None
         elif op == "preview":
             prefs = workflow.load(root)
             values = workflow.preview(body["text"], prefs)
@@ -234,25 +402,55 @@ class Panel:
             with ipc.owner(root):
                 prefs = workflow.load(root)
                 if body["revision"] != revision(prefs):
-                    raise ValueError("Settings changed in another window. Reload and review them again.")
+                    raise Problem("The settings were changed in another window.",
+                                  "Load the current ones, then make your change again.",
+                                  kept="Your change was not saved.", action="reload")
                 values = (workflow.preview(body["text"], prefs) if op == "apply"
                           else workflow.validate(body["prefs"]))
                 self.check_enabled(prefs, values)
                 if op == "apply":
                     workflow.save_private(root / "previous-workflow.json", workflow.export(prefs))
                 workflow.save_private(root / "workflow.json", values)
+        elif op == "check":
+            return self.check(body)
+        elif op == "where":
+            return dict(places=places(root), autostart=autostart.state(), port=policy.LISTEN.rpartition(":")[2])
+        elif op == "log":
+            try:
+                return dict(text=(root / LOG).read_text(encoding="utf-8", errors="replace")[-LOG_SHOWN:])
+            except FileNotFoundError:
+                return dict(text="")
+        elif op == "reveal":
+            reveal(root, body["place"])
+            return {}
+        elif op == "autostart":
+            autostart.switch(body["on"] is True)
+            return dict(autostart=autostart.state())
         elif op == "start":
             start(root)
         elif op == "stop":
             (root / "STOP").touch()
+            until = time.monotonic() + STOP_SECONDS
+            while time.monotonic() < until:          # gone only when it has let go of its lock
+                try:
+                    with ipc.owner(root):
+                        break
+                except ipc.Running:
+                    time.sleep(.1)
         elif op == "enrol":
             desktop.run(SimpleNamespace(profile=root, command="enrol"))
         elif op in ("tap", "verify", "close"):
             target = {"tap": "desktop.check", "verify": "desktop.verify", "close": "worker.stop"}[op]
             receipt = ipc.call(root, {"op": "request", "request": {
                 "kind": "action", "target": target, "idempotency_key": secrets.token_hex(16)}}, timeout=7)
+            if receipt.get("state") == "failed":
+                raise Problem("Your phone couldn't be reached.",
+                              "Check that your ntfy server is running and this computer is online, then send another one.",
+                              kept="Nothing was started or changed.", action="refresh", detail="notification not sent")
             if receipt.get("state") not in {"pending", "done", "running", "approved"}:
-                raise ValueError("Check recent activity and broker status before trying again.")
+                raise Problem("Voice Broker couldn't pass this on.",
+                              "Look at the recent requests first, so that nothing is asked twice.",
+                              kept="No session was started or changed.", action="refresh", detail=str(receipt.get("state") or receipt.get("outcome"))[:40])
         else:
             raise ValueError("Unknown settings operation.")
         return self.view()
@@ -263,6 +461,28 @@ class Panel:
         added = {a for a in ("codex", "hermes") if a in tools and after[a] and not before[a]}
         if added:
             policy.check_tools(tools, added)
+
+
+EXPIRED = Problem("This page locked itself after 30 minutes without a click.",
+                  "Open Voice Broker again with its icon, or from the terminal.",
+                  kept="Everything you saved is still there. Voice Broker itself keeps running.")
+
+
+def explained(exc):
+    """Every error in the same shape. An unexpected one shows its kind, never its text: that may hold anything."""
+    if isinstance(exc, Problem):
+        return exc
+    if isinstance(exc, json.JSONDecodeError):
+        return Problem("Something Voice Broker needs to read is damaged.",
+                       "Start it again. If that doesn't help, its settings files need a look: the guide says how.", kept="",
+                       detail="not valid JSON")
+    if isinstance(exc, ipc.Running):
+        return Problem("Voice Broker is running, so this can't be changed right now.", "Stop it first, then try again.",
+                       action="refresh", kept=UNCHANGED)
+    if type(exc) in (ValueError, RuntimeError) and str(exc):
+        return Problem(str(exc), "", kept="")
+    return Problem("Something unexpected went wrong.", "Try again. If it happens again, copy the details and report it.",
+                   kept="", action="again", detail=type(exc).__name__)
 
 
 def listener(panel):
@@ -319,19 +539,15 @@ def listener(panel):
                 body = json.loads(raw, object_pairs_hook=workflow.unique)
                 with panel.lock:
                     if time.monotonic() >= panel.deadline:
-                        return self.reply(403, {"error": "This page expired. Open Voice Broker again with its icon, or from the terminal."})
+                        return self.reply(403, dict(error=str(EXPIRED), problem=EXPIRED.page()))
                     if body["op"] != "status":
                         panel.deadline = time.monotonic() + TTL
                     result = panel.act(body)
                     panel.opened = True
                 self.reply(200, result)
             except Exception as exc:
-                message = "Check your configuration, network and broker status."
-                if type(exc) in (ValueError, RuntimeError) and str(exc):
-                    message = str(exc)
-                if isinstance(exc, json.JSONDecodeError):
-                    message = "Invalid JSON. Choose a Voice Broker profile."
-                self.reply(400, {"error": message})
+                problem = explained(exc)
+                self.reply(400, dict(error=str(problem), problem=problem.page()))
 
     return BoundedHTTPServer(("127.0.0.1", 0), Handler)
 

@@ -276,6 +276,10 @@ def listener_address(address: str) -> tuple[str, int]:
 
 
 def main() -> None:
+    if sys.argv[1:] == ["mcp"]:
+        # The name of the package has to be enough for a client to start the desktop version's connection.
+        from voice_broker import desktop
+        raise SystemExit(desktop.main(["mcp"]))
     if not sys.platform.startswith("linux"):
         raise SystemExit("Use voice-desktop serve on this platform.")
     import pwd

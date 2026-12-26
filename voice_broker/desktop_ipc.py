@@ -18,6 +18,10 @@ CLIENT_TIMEOUT = 13
 MAX_AGE = 3  # never start a request left in the queue by an absent broker
 
 
+class Running(RuntimeError):
+    """A broker of this profile holds the lock."""
+
+
 @contextmanager
 def owner(root: Path):
     # A separate, lifetime SQLite lock. Take it BEFORE Broker() can cancel pending calls.
@@ -25,7 +29,7 @@ def owner(root: Path):
         try:
             db.execute("BEGIN EXCLUSIVE")
         except sqlite3.OperationalError as exc:
-            raise RuntimeError("Another desktop broker is already running") from exc
+            raise Running("Another desktop broker is already running") from exc
         yield
 
 

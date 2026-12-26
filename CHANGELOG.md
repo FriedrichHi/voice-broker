@@ -8,6 +8,12 @@ The first public version. Earlier numbers were private previews.
 
 - Voice Broker starts with a double click on Windows and macOS and with one line on Linux. The first start installs it for your user, adds an icon and opens the settings page. If the icon can't open the page, a window says why (on Linux only if zenity, kdialog or notify-send is installed).
 - The settings page says at its top, in plain words, whether the broker is running and since when.
+- The first start leads through the setup step by step: what you need, agents and folder, phone, a summary before anything is saved, real checks, and one next step at the end.
+- The settings page is new. Every setting says in one line what it does, explains more on request, marks its default and can go back to it. Saving restarts Voice Broker by itself if you agree.
+- "What runs and where" shows every file, what runs in the background, what leaves this computer, and the log.
+- Voice Broker can start with the computer. It is off until you switch it on there.
+- Errors say what happened, what stayed as it was and what to do, at the field they belong to, and stay until it is put right. A start that fails says why.
+- `voice-broker mcp` does the same as `voice-desktop mcp`, for clients that only know the name of the package.
 
 **Fixed since 0.1.0a6**
 

@@ -273,19 +273,123 @@ def test_a_switched_off_agent_may_be_missing(panel, monkeypatch, tmp_path):
     assert json.loads((panel.root / "desktop.json").read_text())["tools"] == {n: str(p) for n, p in programs.items()}
     programs["hermes"].unlink()
     assert panel.act(dict(op="state"))["missing"] == ["hermes"]
-    with pytest.raises(ValueError, match="hermes"):  # switched on and missing: say so
+    with pytest.raises(ValueError, match="Hermes"):  # switched on and missing: say so
         desktop_policy.load(panel.root)
     off = panel.act(dict(op="save", prefs=dict(data["prefs"], hermes=False), revision=data["revision"]))
     actions = desktop_policy.load(panel.root).actions
     assert "worker.codex_sessions" in actions and "worker.hermes_sessions" not in actions
     assert "hermes" not in sessions.TOOLS
-    with pytest.raises(ValueError, match="hermes"):  # and it cannot be switched on while it is missing
+    with pytest.raises(ValueError, match="Hermes"):  # and it cannot be switched on while it is missing
         panel.act(dict(op="save", prefs=dict(off["prefs"], hermes=True), revision=off["revision"]))
     programs["codex"].unlink()
-    with pytest.raises(ValueError, match="codex"):
+    with pytest.raises(ValueError, match="Codex"):
         desktop_policy.load(panel.root)
 
 
 def test_the_privacy_page_says_what_the_switch_does_not_clear():
-    script = (dashboard.UI / "app.js").read_text(encoding="utf-8")
+    script = "".join((dashboard.UI / name).read_text(encoding="utf-8") for name in ("words.js", "app.js"))
     assert "Audit file:" in script and "never cleared by these settings" in script
+
+
+def test_every_setting_has_words():
+    """The page explains each setting in one line, and a setting that opens something up says so."""
+    words = (dashboard.UI / "words.js").read_text(encoding="utf-8")
+    block = words[words.index("const WORDS = {"):words.index("const GUIDANCE")]
+    for name in workflow.FIELDS:
+        entry = block[block.index(f"\n  {name}: {{"):]
+        entry = entry[:entry.index("\n  }", 1)] if not entry.split("\n")[1].endswith("},") else entry.split("\n")[1]
+        assert "name:" in entry and "line:" in entry, name
+    assert "risk:" in block and "Never put a password here" in block
+
+
+def error_of(panel, **body):
+    with pytest.raises(ValueError) as caught:
+        panel.act(body)
+    return dashboard.explained(caught.value).page()
+
+
+def test_the_folder_errors_say_what_to_do(panel, tmp_path):
+    plain = tmp_path.resolve() / "plain"
+    plain.mkdir()
+    for given, what in (("", "needs a project folder"), ("sample", "full path"), (str(plain / "none"), "no folder"),
+                        (str(plain), "doesn't use Git"), (str(panel.root), "own settings")):
+        found = error_of(panel, op="check", part="folder", workspace=given)
+        assert what in found["what"] and found["do"] and found["field"] == "workspace"
+
+
+@pytest.mark.parametrize("error,field,what", [
+    (urllib.error.URLError(ConnectionRefusedError()), "ntfy", "can't be reached"), (TimeoutError(), "ntfy", "too long"),
+    (urllib.error.HTTPError("x", 404, "", {}, None), "ntfy", "doesn't look like"),
+    (urllib.error.HTTPError("x", 503, "", {}, None), "ntfy", "problem of its own")])
+def test_a_server_that_fails_is_named_without_private_details(monkeypatch, error, field, what):
+    class Server:
+        def open(self, request, timeout):
+            raise error
+    monkeypatch.setattr(dashboard.urllib.request, "build_opener", lambda handler: Server())
+    with pytest.raises(dashboard.Problem) as caught:
+        dashboard.send_code("https://notify.example.org/secret-topic", "tk_secret", "123456")
+    found = caught.value.page()
+    assert found["field"] == field and what in found["what"] and "nothing was saved" in found["kept"]
+    assert not any(private in json.dumps(found) for private in ("notify.example.org", "secret-topic", "tk_secret", "123456"))
+
+
+def test_an_unexpected_error_shows_only_its_kind():
+    found = dashboard.explained(OSError("/private/place and a token")).page()
+    assert found["detail"] == "OSError" and "/private" not in json.dumps(found)
+
+
+def test_a_place_can_only_be_named(panel, monkeypatch):
+    opened = []
+    monkeypatch.setattr(dashboard.subprocess, "Popen", lambda command, **_: opened.append(command[-1]))
+    monkeypatch.setattr(dashboard.os, "startfile", opened.append, raising=False)
+    shown = panel.act(dict(op="where"))
+    assert {p["id"] for p in shown["places"]} == {"settings", "requests", "audit", "sessions", "log", "program"}
+    panel.act(dict(op="reveal", place="log"))
+    assert [str(p) for p in opened] == [str(panel.root)]
+    for wrong in ("/etc", "../..", "", str(panel.root)):
+        with pytest.raises(ValueError):
+            panel.act(dict(op="reveal", place=wrong))
+    assert len(opened) == 1
+
+
+def test_a_start_that_fails_says_why(panel, monkeypatch):
+    class Gone:
+        returncode = 1
+
+        def __init__(self, command, stderr, **_):
+            stderr.write(b"something first\nPort 8790 is taken. Close the other program.\n")
+
+        def poll(self):
+            return 1
+    monkeypatch.setattr(dashboard.subprocess, "Popen", Gone)
+    found = error_of(panel, op="start")
+    assert found["do"].startswith("Port 8790 is taken") and found["action"] == "log"
+    assert "something first" in panel.act(dict(op="log"))["text"]
+    if os.name != "nt":
+        assert (panel.root / dashboard.LOG).stat().st_mode & 0o077 == 0
+
+
+def test_stop_answers_when_the_broker_is_gone(panel):
+    let_go = threading.Event()
+
+    def broker():
+        with desktop_ipc.owner(panel.root):
+            held.set()
+            while not (panel.root / "STOP").exists():
+                time.sleep(.02)
+            time.sleep(.4)
+            let_go.set()
+    held = threading.Event()
+    thread = threading.Thread(target=broker)
+    thread.start()
+    assert held.wait(5)
+    panel.act(dict(op="stop"))
+    assert let_go.is_set()
+    thread.join()
+
+
+def test_settings_are_checked_before_anything_is_stopped(panel):
+    good = workflow.load(panel.root)
+    assert panel.act(dict(op="check", part="prefs", prefs=good)) == {}
+    assert error_of(panel, op="check", part="prefs", prefs=dict(good, quiet="22:00-"))["field"] == "quiet"
+    assert error_of(panel, op="check", part="prefs", prefs=dict(good, codexModel="a model"))["field"] == "codexModel"
