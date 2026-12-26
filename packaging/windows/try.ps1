@@ -1,6 +1,6 @@
 # For GitHub's Windows machine only. It runs as administrator, and Voice Broker refuses that on purpose, so this
 # makes an ordinary user, lets it try the installer, then clicks through the installer's pages and takes pictures.
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Pictures)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Trials, [Parameter(Mandatory)][string]$Pictures)
 $ErrorActionPreference = 'Stop'
 if (!$env:GITHUB_ACTIONS) { throw 'Only for GitHub: this adds a user and installs and removes Voice Broker.' }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -14,6 +14,7 @@ $who = New-Object Management.Automation.PSCredential "$env:COMPUTERNAME\person",
 
 $shared = 'C:\Users\Public\try'
 New-Item -ItemType Directory -Force -Path $shared, $Pictures | Out-Null
+Copy-Item (Join-Path $Trials 'trial-*.exe') $shared
 Copy-Item $Setup, (Join-Path $PSScriptRoot 'try-as-user.ps1') $shared
 $setupThere = Join-Path $shared (Split-Path -Leaf $Setup)
 icacls $shared /grant 'person:(OI)(CI)M' | Out-Null
@@ -21,7 +22,7 @@ icacls $shared /grant 'person:(OI)(CI)M' | Out-Null
 # -- what it does ---------------------------------------------------------------------------------
 $out = Join-Path $shared 'result.txt'
 $p = Start-Process powershell.exe -Credential $who -LoadUserProfile -WorkingDirectory $shared -PassThru -WindowStyle Hidden `
-    -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File try-as-user.ps1 -Setup `"$setupThere`"" -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File try-as-user.ps1 -Setup `"$setupThere`" -Trials `"$shared`"" -RedirectStandardOutput $out -RedirectStandardError "$out.err"
 if (!$p.WaitForExit(900000)) { Write-Host 'The trial is stuck. This is how far it got:' }
 Get-Content $out, "$out.err"
 if ((Get-Content $out -Tail 1) -ne 'ALL DONE') { throw 'The trial did not get to its end.' }
@@ -35,7 +36,7 @@ Expand-Archive "$shared\source.zip" $source
 $words = Join-Path $Pictures 'source-script.txt'
 "### as administrator" | Set-Content $words
 $ErrorActionPreference = 'Continue'
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$source\desktop\Windows.ps1" open 2>&1 | Out-String | Add-Content $words
+cmd.exe /c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$source\desktop\Windows.ps1`" open 2>&1" | Add-Content $words
 $ErrorActionPreference = 'Stop'
 foreach ($time in 'the first time', 'a second time') {
     Start-Process powershell.exe -Credential $who -LoadUserProfile -WorkingDirectory $source -Wait -WindowStyle Hidden `
@@ -54,6 +55,9 @@ function Save-Picture([string]$Name) {
     $picture.Save((Join-Path $Pictures "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
     $canvas.Dispose(); $picture.Dispose()
 }
+# A clean desktop, and a browser that doesn't introduce itself first.
+New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' | New-ItemProperty -Name HideFirstRunExperience -Value 1 -PropertyType DWord -Force | Out-Null
+(New-Object -ComObject Shell.Application).MinimizeAll()
 $shell = New-Object -ComObject WScript.Shell
 function Press([string]$Window, [string]$Keys, [int]$Seconds = 2) {
     if (!$shell.AppActivate($Window)) { Write-Host "No window called $Window" }
@@ -95,3 +99,4 @@ Press 'Remove Voice Broker' '%y' 12
 Save-Picture 'dark-8-removed'
 Press 'Remove Voice Broker' '{ENTER}' 3
 Save-Picture 'dark-9-settings-stay'
+exit 0

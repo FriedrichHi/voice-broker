@@ -14,7 +14,9 @@ It only installs. The guided setup is the program's own first start, because ins
 ## What it promises
 
 - Nothing runs and nothing starts by itself after installing.
-- An update stops a running Voice Broker and starts it again. Settings and records stay. While an agent works, it changes nothing and says so.
+- An update stops a running Voice Broker and starts it again. Settings and records stay. While an agent works, or if Windows doesn't say which programs run, it changes nothing and says so.
+- An update sets the old program aside whole. If anything goes wrong, the old one is put back and runs again.
+- It only uses an empty folder or its own. Icons and start entries that aren't ours stay.
 - Removing it takes the program, its icons and its own start entry. Settings and records stay, and it says where.
 - An installation from the source code (`VoiceBrokerRuntime`) isn't touched. The settings page says that it is there and how to remove it.
 

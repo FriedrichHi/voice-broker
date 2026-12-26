@@ -93,9 +93,9 @@ def collect(folder):
     pictures(folder)
 
 
-def compile_installer(folder):
+def compile_installer(folder, *trial):
     compiler = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
-    subprocess.run([str(compiler), "/Qp", f"/DVersion={version()}", f"/DWindowsVersion={windows_version(version())}",
+    subprocess.run([str(compiler), "/Qp", *trial, f"/DVersion={version()}", f"/DWindowsVersion={windows_version(version())}",
                     f"/DPython={PYTHON}", f"/DFiles={folder}", f"/O{folder}", str(HERE / "voice-broker.iss")], check=True)
 
 
@@ -103,11 +103,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--collect", action="store_true")
+    parser.add_argument("--trial", action="store_true", help="also two installers that go wrong on purpose, for try.ps1")
     args = parser.parse_args()
     folder = args.folder.resolve()
     collect(folder)
     if not args.collect:
         compile_installer(folder)
+    if args.trial:
+        compile_installer(folder, "/DTrial=halfway", "/DFailHalfway")     # stops after the files were copied
+        compile_installer(folder, "/DTrial=blind", "/DNoLook")            # can't see which programs run
 
 
 if __name__ == "__main__":

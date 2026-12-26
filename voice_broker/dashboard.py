@@ -245,8 +245,8 @@ def size(path):
 
 
 def installed():
-    """Whether Windows' own list of installed apps can remove this: the installer puts its remover beside Python."""
-    return os.name == "nt" and (Path(sys.prefix).parent / "unins000.exe").is_file()
+    """Whether Windows' own list of installed apps can remove this: the installer puts its remover above the program's folder."""
+    return os.name == "nt" and (Path(sys.prefix).parents[1] / "unins000.exe").is_file()
 
 
 def older():
