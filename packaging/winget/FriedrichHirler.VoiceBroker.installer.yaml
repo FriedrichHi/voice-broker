@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+PackageIdentifier: FriedrichHirler.VoiceBroker
+PackageVersion: 0.1.0.7
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.0.0
+InstallerType: inno
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+# Inno Setup registers the program under its AppId and this ending. The AppId never changes.
+ProductCode: '{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1'
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/FriedrichHi/voice-broker/releases/download/v0.1.0a7/VoiceBroker-0.1.0a7-Setup.exe
+  # There is no release yet. Put the checksum of the released file here, never submit the zeros.
+  InstallerSha256: '0000000000000000000000000000000000000000000000000000000000000000'
+ManifestType: installer
+ManifestVersion: 1.28.0
