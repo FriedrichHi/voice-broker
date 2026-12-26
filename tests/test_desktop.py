@@ -1,6 +1,6 @@
 """Portable acceptance tests. No accounts, phone notifications, live agents or startup changes."""
 import asyncio
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 
@@ -160,6 +161,114 @@ def test_stale_mail_is_never_replayed(root):
     assert result["outcome"] == "unknown" and result["request_key"] == "test-key"
     with closing(ipc.connect(root)) as db:
         assert db.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 0
+
+
+class Echo:
+    """Stands in for the broker behind the mailbox."""
+    def __init__(self, root):
+        self.stop_flag = root / "STOP"
+
+    def catalogue(self):
+        return {"actions": ["one"]}
+
+
+@contextmanager
+def mailbox(root):
+    """The broker's end of the mailbox, in a thread. Yields that thread."""
+    stop = threading.Event()
+    thread = threading.Thread(target=ipc.serve, args=(root, Echo(root), stop), daemon=True)
+    thread.start()
+    until = time.monotonic() + 15
+    while not ipc.call(root, {"op": "catalogue"}, timeout=1).get("actions"):
+        assert thread.is_alive() and time.monotonic() < until
+        time.sleep(.05)
+    try:
+        yield thread
+    finally:
+        stop.set()
+        thread.join(20)
+        assert not thread.is_alive()
+
+
+@contextmanager
+def somebody_writes(root, seconds):
+    """Lock the mailbox for longer than one attempt waits, as a slow disk does."""
+    ready = threading.Event()
+
+    def hold():
+        with closing(sqlite3.connect(root / "inbox.db", timeout=10, isolation_level=None)) as db:
+            db.execute("BEGIN EXCLUSIVE")
+            ready.set()
+            time.sleep(seconds)
+            db.execute("ROLLBACK")
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    assert ready.wait(10)
+    try:
+        yield
+    finally:
+        thread.join()
+
+
+LOCKED_SECONDS = 1.6  # one attempt waits for one second
+
+
+def test_the_broker_outlives_a_locked_mailbox(root):
+    with mailbox(root) as broker:
+        with somebody_writes(root, LOCKED_SECONDS):
+            pass
+        time.sleep(.3)
+        assert broker.is_alive()
+        assert ipc.call(root, {"op": "catalogue"})["actions"] == ["one"]
+
+
+def test_a_request_waits_for_a_locked_mailbox(root):
+    with mailbox(root), somebody_writes(root, LOCKED_SECONDS):
+        assert ipc.call(root, {"op": "catalogue"}).get("actions") == ["one"]
+
+
+def test_an_answer_is_not_lost_while_the_mailbox_is_locked(root, monkeypatch):
+    """The lock comes after the request was taken: neither side may give up on the answer."""
+    taken, go = threading.Event(), threading.Event()
+
+    def catalogue(self):
+        taken.set()
+        assert go.wait(10)
+        return {"actions": ["one"]}
+
+    answers = []
+    with mailbox(root):
+        monkeypatch.setattr(Echo, "catalogue", catalogue)
+        client = threading.Thread(target=lambda: answers.append(ipc.call(root, {"op": "catalogue"})))
+        client.start()
+        assert taken.wait(10)
+        with somebody_writes(root, LOCKED_SECONDS):
+            go.set()
+        client.join(20)
+    assert answers and answers[0].get("actions") == ["one"]
+
+
+def test_an_answer_in_hand_counts_even_if_its_row_cannot_be_deleted(root, monkeypatch):
+    class Locked:
+        def __init__(self, db):
+            self.db = db
+
+        def execute(self, sql, *args):
+            if sql.startswith("DELETE FROM calls WHERE ticket"):
+                error = sqlite3.OperationalError("database is locked")
+                error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise error
+            return self.db.execute(sql, *args)
+
+        def close(self):
+            self.db.close()
+
+    real = ipc.connect
+    with mailbox(root):
+        monkeypatch.setattr(ipc, "connect", lambda path: Locked(real(path))
+                            if threading.current_thread() is threading.main_thread() else real(path))
+        assert ipc.call(root, {"op": "catalogue"}).get("actions") == ["one"]
 
 
 def test_two_clients_share_one_broker(root):

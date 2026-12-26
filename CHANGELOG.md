@@ -17,6 +17,7 @@ The first public version. Earlier numbers were private previews.
 - The output of a turn and long histories are read within fixed limits.
 - The settings page says beside the switch which records it does not clear.
 - `examples/broker.toml` is part of a clean checkout.
+- Desktop version: on a slow disk, a client could answer "unknown" after one second although the request had run, and the broker itself could stop. Both now wait until the shared file is free, within the usual time limit.
 
 **Safer since 0.1.0a6**
 
