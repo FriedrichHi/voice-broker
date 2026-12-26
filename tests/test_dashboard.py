@@ -1,5 +1,5 @@
 """Public desktop acceptance checks. No external servers, logins or provider calls."""
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 import http.client
 import json
 import os
@@ -289,7 +289,7 @@ def test_a_switched_off_agent_may_be_missing(panel, monkeypatch, tmp_path):
 
 def test_the_privacy_page_says_what_the_switch_does_not_clear():
     script = "".join((dashboard.UI / name).read_text(encoding="utf-8") for name in ("words.js", "app.js"))
-    assert "Audit file:" in script and "never cleared by these settings" in script
+    assert 'audit: ["Audit file"' in script and "never cleared by these settings" in script
 
 
 def test_every_setting_has_words():
@@ -342,6 +342,7 @@ def test_an_unexpected_error_shows_only_its_kind():
 def test_a_place_can_only_be_named(panel, monkeypatch):
     opened = []
     monkeypatch.setattr(dashboard.subprocess, "Popen", lambda command, **_: opened.append(command[-1]))
+    monkeypatch.setattr(dashboard.autostart, "state", lambda root: "off")
     monkeypatch.setattr(dashboard.os, "startfile", opened.append, raising=False)
     shown = panel.act(dict(op="where"))
     assert {p["id"] for p in shown["places"]} == {"settings", "requests", "audit", "sessions", "log", "program"}
@@ -351,6 +352,13 @@ def test_a_place_can_only_be_named(panel, monkeypatch):
         with pytest.raises(ValueError):
             panel.act(dict(op="reveal", place=wrong))
     assert len(opened) == 1
+    with pytest.raises(ValueError):
+        panel.act(dict(op="reveal", place="workspace"))             # none is set up yet
+    folder = panel.root.parent / "project"
+    folder.mkdir()
+    (panel.root / "desktop.json").write_text(json.dumps(dict(format=1, workspace=str(folder))))
+    panel.act(dict(op="reveal", place="workspace"))
+    assert str(opened[-1]) == str(folder)
 
 
 class Gone:
@@ -358,8 +366,8 @@ class Gone:
     returncode = 1
 
     def __init__(self, command, **_):
-        with pytest.raises(RuntimeError), desktop.logged(Path(command[command.index("--profile") + 1])):
-            raise RuntimeError("Port 8790 is taken. Close the other program.")
+        with pytest.raises(ValueError), desktop.logged(Path(command[command.index("--profile") + 1])):
+            raise dashboard.Problem("Port 8790 is taken.", "Close the other program.", kept="")
 
     def poll(self):
         return 1
@@ -370,7 +378,7 @@ def test_a_start_that_fails_says_why(panel, monkeypatch):
     (panel.root / desktop.LOG).chmod(0o600)
     monkeypatch.setattr(dashboard.subprocess, "Popen", Gone)
     found = error_of(panel, op="start")
-    assert found["do"].startswith("Port 8790 is taken") and found["action"] == "log"
+    assert found["do"] == "Close the other program." and found["action"] == "log"
     text = panel.act(dict(op="log"))["text"]
     assert text.startswith("Started 20") and "ready" not in text
     (panel.root / desktop.LOG).write_text("x" * 90000)
@@ -392,7 +400,7 @@ class Broker:
     def run(self):
         with desktop_ipc.owner(self.root):
             self.held.set()
-            while not self.release.is_set() and not (self.obeys and (self.root / "STOP").exists()):
+            while not self.release.is_set() and not (self.obeys and desktop_ipc.Off(self.root).exists()):
                 time.sleep(.01)
             time.sleep(.2)
             self.gone.set()
@@ -403,11 +411,12 @@ def brokers(panel, monkeypatch):
     """Starting one from the page starts a pretend one."""
     made = []
 
-    def start(root, mark=None):
+    def start(root, resume=False):
         with desktop_ipc.owner(root):
-            if mark is not None and desktop_ipc.stopped_by(root) != mark:
+            if not resume:
+                (root / "STOP").unlink(missing_ok=True)
+            if (root / "STOP").exists():
                 return
-            (root / "STOP").unlink(missing_ok=True)
         made.append(Broker(root))
     monkeypatch.setattr(dashboard, "start", start)
     start(panel.root)
@@ -424,7 +433,7 @@ def save(panel, **change):
 
 def test_stop_answers_when_the_broker_is_gone(panel, brokers):
     panel.act(dict(op="stop"))
-    assert brokers[0].gone.is_set() and desktop_ipc.stopped_by(panel.root) == ""
+    assert brokers[0].gone.is_set() and (panel.root / "STOP").exists()
 
 
 def test_stop_says_when_the_broker_is_still_there(panel, monkeypatch):
@@ -432,6 +441,8 @@ def test_stop_says_when_the_broker_is_still_there(panel, monkeypatch):
     broker = Broker(panel.root, obeys=False)
     try:
         assert error_of(panel, op="stop")["what"] == "Voice Broker hasn't stopped yet."
+        now = dashboard.status(panel.root)
+        assert now["stopping"] and not now["stopped"] and not now["online"]
     finally:
         broker.release.set()
         broker.thread.join(5)
@@ -458,38 +469,136 @@ def test_everything_is_checked_before_anything_is_stopped(panel, brokers):
     workflow.save_private(panel.root / "workflow.json", dict(good, codex=False))
     off = workflow.load(panel.root)
     assert error_of(panel, op="save", prefs=dict(off, codex=True), revision=dashboard.revision(off), restart=True)["field"] == "agents"
-    assert len(brokers) == 1 and not brokers[0].gone.is_set() and desktop_ipc.stopped_by(panel.root) is None
+    assert len(brokers) == 1 and not brokers[0].gone.is_set() and not desktop_ipc.Off(panel.root).exists()
 
 
-def test_a_stop_during_a_restart_counts(panel, brokers, monkeypatch):
-    write = panel.write
+def test_a_program_that_is_gone_keeps_the_broker_running(panel, brokers):
+    """It was switched on all along, so no single change would show it."""
+    folder = panel.root.parent / "project"
+    (folder / ".git").mkdir(parents=True)
+    (panel.root / "ntfy-token").write_text("x")
+    (panel.root / "desktop.json").write_text(json.dumps(dict(
+        format=1, workspace=folder.as_posix(), tools={"git": sys.executable, "codex": "/gone/codex"},
+        phone=dict(approval="https://phone.example.org", ntfy="https://notify.example.org", topic="sample"))))
+    before = workflow.load(panel.root)
+    with pytest.raises(ValueError):
+        save(panel, window=10)
+    assert workflow.load(panel.root) == before and len(brokers) == 1 and not brokers[0].gone.is_set()
 
-    def stopped_meanwhile(body):
+
+@pytest.mark.parametrize("moment", ["before the pause", "while writing", "after the pause", "while it starts"])
+def test_a_stop_during_a_restart_counts(panel, brokers, monkeypatch, moment):
+    """The owner stops it on another page. Whenever that is, it stays off, and the change is saved or refused."""
+    owner_stops = (panel.root / "STOP").touch
+    paused, write, start = dashboard.paused, panel.write, dashboard.start
+
+    @contextmanager
+    def pausing(root):
+        if moment == "before the pause":
+            owner_stops()
+        with paused(root):
+            yield
+        if moment == "after the pause":
+            owner_stops()
+
+    def writing(body):
         write(body)
-        desktop_ipc.ask_to_stop(panel.root)             # the owner, on another page
-    monkeypatch.setattr(panel, "write", stopped_meanwhile)
+        if moment == "while writing":
+            owner_stops()
+
+    def starting(root, resume=False):
+        start(root, resume)
+        if moment == "while it starts":
+            owner_stops()
+            brokers[-1].thread.join(5)
+    monkeypatch.setattr(dashboard, "paused", pausing)
+    monkeypatch.setattr(panel, "write", writing)
+    monkeypatch.setattr(dashboard, "start", starting)
     assert save(panel, window=10)["stopped"]
-    assert len(brokers) == 1 and workflow.load(panel.root)["window"] == 10
+    assert all(b.gone.is_set() for b in brokers) and workflow.load(panel.root)["window"] == 10
+    assert (panel.root / "STOP").exists() and not (panel.root / "PAUSE").exists()
+
+
+def test_the_real_start_leaves_a_stop_alone(panel, monkeypatch):
+    begun = []
+
+    class Child:
+        returncode = 1
+
+        def __init__(self, command, **_):
+            begun.append(command)
+            (panel.root / "STOP").touch()               # stopped again before it is up
+
+        def poll(self):
+            return 1
+    monkeypatch.setattr(dashboard.subprocess, "Popen", Child)
+    (panel.root / "STOP").touch()
+    dashboard.start(panel.root, resume=True)
+    assert not begun and (panel.root / "STOP").exists()
+    dashboard.start(panel.root)                         # the owner's own start ends the old Stop, not the new one
+    assert len(begun) == 1 and (panel.root / "STOP").exists()
+
+
+def test_a_pause_that_takes_too_long_starts_and_saves_nothing(panel, brokers, monkeypatch):
+    monkeypatch.setattr(dashboard, "STOP_SECONDS", .2)
+    brokers[0].obeys = False
+    before = workflow.load(panel.root)
+    with pytest.raises(dashboard.Problem) as caught:
+        save(panel, window=10)
+    assert caught.value.kept == "Nothing was saved." and "not running" not in str(caught.value.page())
+    assert workflow.load(panel.root) == before and len(brokers) == 1 and not (panel.root / "PAUSE").exists()
+
+
+def test_a_real_broker_ends_for_a_pause_and_clears_an_old_one(panel):
+    (panel.root / "PAUSE").touch()                      # left over from a computer that went off
+    ended = threading.Event()
+
+    def run():
+        desktop.serve(panel.root)
+        ended.set()
+    threading.Thread(target=run, daemon=True).start()
+    for _ in range(100):
+        if "windows" in desktop_ipc.call(panel.root, {"op": "snapshot"}, timeout=.4):
+            break
+        time.sleep(.1)
+    assert not (panel.root / "PAUSE").exists() and not ended.is_set()
+    with dashboard.paused(panel.root):
+        assert ended.wait(5)
+    assert "ready" in (panel.root / desktop.LOG).read_text()
+
+
+def test_the_log_holds_no_traceback_and_nothing_a_library_says(panel, monkeypatch):
+    monkeypatch.setattr(sys, "stderr", None)            # as at sign-in on Windows
+    with pytest.raises(ValueError), desktop.logged(panel.root) as log, desktop.quiet(log):
+        failing = threading.Thread(target=lambda: int("https://phone.example.org/secret"))
+        failing.start()
+        failing.join()
+        print("192.0.2.7 disconnected", file=sys.stderr)
+        raise ValueError("a path like /home/you/private")   # raised in this test, not by the program
+    text = (panel.root / desktop.LOG).read_text()
+    assert "failed: ValueError" in text and text.splitlines()[-1] == "ValueError" and sys.stderr is None
+    assert not any(private in text for private in ("phone.example", "192.0.2.7", "/home/you", "Traceback", ".py"))
+    assert dashboard.explained(ValueError("a path like /home/you/private")).detail == "ValueError"
 
 
 def test_a_broker_that_is_being_stopped_is_not_restarted_by_saving(panel):
     broker = Broker(panel.root, obeys=False)
-    desktop_ipc.ask_to_stop(panel.root)
+    (panel.root / "STOP").touch()
     try:
         with pytest.raises(desktop_ipc.Running):
             save(panel, window=10)
     finally:
         broker.release.set()
         broker.thread.join(5)
-    assert desktop_ipc.stopped_by(panel.root) == ""
+    assert (panel.root / "STOP").exists()
 
 
 def test_saved_but_not_started_says_both(panel, brokers, monkeypatch):
-    def fails(root, mark=None):
+    def fails(root, resume=False):
         raise dashboard.Problem("Voice Broker stopped right after starting.", "Port taken.", kept="Your settings are unchanged.")
     monkeypatch.setattr(dashboard, "start", fails)
     found = save(panel, window=10)
-    assert found["prefs"]["window"] == 10 and found["trouble"]["kept"] == "Your new settings are saved."
+    assert found["prefs"]["window"] == 10 and found["trouble"]["kept"] == "Your new settings are saved." and found["trouble"]["action"] == "start"
 
 
 def test_a_request_that_ran_out_of_time_is_not_waiting(panel):

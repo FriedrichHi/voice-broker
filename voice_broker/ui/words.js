@@ -6,7 +6,7 @@ const WORDS = {
   ceiling: {
     name: "Longest permission window",
     line: "No window can be open longer than this.",
-    more: "A permission window lets your assistant start, message and end sessions for a while without asking each time. You open every window yourself with a tap, your phone gets a notice about each step, and Stop closes it. The safest choice is No windows: then starting, messaging and ending always need your tap.",
+    more: "A permission window lets your assistant start, message and end sessions for a while without asking each time. You open every window yourself with a tap, Voice Broker sends your phone a notice about each step, and Stop closes it. The safest choice is No windows: then starting, messaging and ending always need your tap.",
     show: minutes,
     risk: { when: [60, 90, 120], text: "While a window is open, whoever controls your assistant can use it too. A shorter window keeps that time short." },
   },
@@ -63,7 +63,7 @@ const WORDS = {
   },
   priority: {
     name: "How loud a step in a window is",
-    line: "For the notice your phone gets about each step while a window is open.",
+    line: "For the notice that is sent to your phone about each step while a window is open.",
     more: "These notices need nothing from you, so quiet is the normal choice. They still have the button that closes the window. Your phone's own settings have the last word on sounds.",
     values: { 1: "Silent, at the bottom of the list", 2: "Silent", 3: "Normal", 4: "Loud" },
   },
@@ -208,7 +208,7 @@ const SESSION = {
 const PLACES = {
   settings: ["Settings and records", "Everything Voice Broker keeps about you: settings, the access token, passkeys and the records below."],
   requests: ["Requests", "What was asked and what came of it, with the text of your tasks. Finished ones are cleaned up after the time you chose."],
-  audit: ["Audit file", "Audit file: requests and decisions, with the text of each task. It is never cleared by these settings. It also notes the network address a decision came from, which may be that of a program in front. The oldest part goes after about 60 MB."],
+  audit: ["Audit file", "Requests and decisions, with the text of each task. It is never cleared by these settings. It also notes the network address a decision came from, which may be that of a program in front. The oldest part goes after about 60 MB."],
   sessions: ["Session conversations", "Questions and answers of your Codex and Hermes sessions. They stay unless you chose Delete them under Permissions before a session ended."],
   log: ["Log", "What Voice Broker said since its last start. Useful when something doesn't work."],
   program: ["The program itself", "Voice Broker and the Python it runs with. No settings are in here."],

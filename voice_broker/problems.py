@@ -1,7 +1,19 @@
 """Errors that help: what happened, what stayed as it was, and what to do now."""
+from pathlib import Path
 
 
 UNCHANGED = "Nothing was changed."
+
+
+def ours(exc):
+    """Whether this program raised it itself, in words meant for people. Those of a library may hold anything."""
+    if isinstance(exc, Problem):
+        return True
+    where = exc.__traceback__
+    while where and where.tb_next:
+        where = where.tb_next
+    return (type(exc) in (ValueError, RuntimeError) and bool(str(exc)) and where is not None
+            and Path(where.tb_frame.f_code.co_filename).resolve().is_relative_to(Path(__file__).resolve().parent))
 
 
 class Problem(ValueError):

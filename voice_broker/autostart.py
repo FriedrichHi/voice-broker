@@ -4,7 +4,6 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
-from xml.parsers.expat import ExpatError
 
 from voice_broker.problems import Problem, UNCHANGED
 
@@ -67,51 +66,60 @@ def _registry(root, value=None, remove=False):
 
 
 def _task():
-    """The sign-in task that desktop/Windows.ps1 can make. It starts Voice Broker too, and this page can't change it."""
+    """Whether the sign-in task that desktop/Windows.ps1 can make is there. None if Windows doesn't say.
+    It starts Voice Broker with the usual settings, and this page can't change it."""
     def ask(*command):
         return subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=10,
                               creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         sid = ask("whoami", "/user", "/fo", "csv", "/nh").stdout.strip().rsplit(",", 1)[-1].strip('"')
-        return ask("schtasks", "/query", "/tn", "\\VoiceBroker-" + sid).returncode == 0
+        listed = ask("schtasks", "/query", "/fo", "csv", "/nh")
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
+    if listed.returncode or not sid.startswith("S-1-"):
+        return None
+    return f'"\\VoiceBroker-{sid}"' in listed.stdout
 
 
 def state(root):
-    """'on', 'off', 'task' when the script's sign-in task does it, or 'other' when an entry of that name
-    exists that this program didn't make for this profile."""
+    """'on' or 'off'. 'task' when the script's sign-in task does it, 'both' when that and this page's entry do.
+    'other' when an entry of that name exists that this program didn't make for this profile, or that can't be
+    read, and 'unknown' when Windows doesn't say."""
     if os.name == "nt":
+        from voice_broker.desktop import location
         found, command = _registry(root)
+        if found is not None and found != command:
+            return "other"
+        task = _task() if root == location() else False     # the task only ever starts the usual profile
         if found is None:
-            return "task" if _task() else "off"
-        return "on" if found == command else "other"
+            return {True: "task", False: "off", None: "unknown"}[task]
+        return "both" if task else "on"
     file = _file()
-    if file.is_symlink():
-        return "other"
     try:
+        if file.is_symlink():
+            return "other"
         found = file.read_bytes()
+        if sys.platform != "darwin":
+            return "on" if found == _wanted(root) else "other"
+        return "on" if plistlib.loads(found) == plistlib.loads(_wanted(root)) else "other"
     except FileNotFoundError:
         return "off"
-    except OSError:
+    except Exception:       # whatever a damaged file makes the parser do: it isn't an entry we could have made
         return "other"
-    if sys.platform == "darwin":
-        try:
-            return "on" if plistlib.loads(found) == plistlib.loads(_wanted(root)) else "other"
-        except (ValueError, plistlib.InvalidFileException, ExpatError):
-            return "other"
-    return "on" if found == _wanted(root) else "other"
 
 
 def switch(on, root):
     now = state(root)
+    if now == "unknown":
+        raise Problem("Windows doesn't say right now what starts when you sign in.", "Try again in a moment.",
+                      field="autostart", kept=UNCHANGED)
     if now == "task":
         raise Problem("Voice Broker already starts when you sign in. The script from the source code set that up.",
                       r"To change it, run .\desktop\Windows.ps1 unlogin in the folder with the source code.", field="autostart", kept=UNCHANGED)
     if now == "other":
         raise Problem("There is already a start entry with this name that Voice Broker didn't make for these settings.",
                       "Remove it in your system's settings for startup apps, then try again.", field="autostart", kept=UNCHANGED)
-    if (now == "on") == bool(on):
+    if (now in ("on", "both")) == bool(on):
         return
     if os.name == "nt":
         _registry(root, value=_registry(root)[1] if on else None, remove=not on)

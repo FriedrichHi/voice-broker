@@ -18,7 +18,7 @@ from voice_broker.audit import Audit
 from voice_broker.core import Broker
 from voice_broker.notify import NtfyNotifier, send_link
 from voice_broker.passkey import Passkeys
-from voice_broker.problems import Problem, UNCHANGED
+from voice_broker.problems import Problem, UNCHANGED, ours
 from voice_broker.server import BoundedHTTPServer, decide_handler, listener_address, start_escalator
 from voice_broker.store import Store
 
@@ -135,27 +135,37 @@ def check_path(repo):
 
 def words(exc):
     """An error for people without the settings page. Never more than its kind if it isn't one of ours."""
-    if isinstance(exc, Problem):
-        return exc.words()
-    return str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__
+    return exc.words() if isinstance(exc, Problem) else str(exc) if ours(exc) else type(exc).__name__
 
 
 @contextmanager
 def logged(root):
-    """What the broker says goes into its log, whoever started it: the page, the sign-in or a terminal."""
+    """A new log for a new start, whoever asked for it. Only chosen sentences go in, never a traceback or
+    what a library says: those could hold addresses, paths or a task."""
     with os.fdopen(os.open(root / LOG, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600),
                    "w", encoding="utf-8", errors="replace", buffering=1) as log:
         print(LOG_BEGINS + time.strftime("%Y-%m-%d %H:%M:%S"), file=log)
-        terminal = sys.stderr
-        if terminal is None or not terminal.isatty():
-            sys.stderr = log                    # also what threads say when they fail
         try:
             yield log
-        except (OSError, ValueError, RuntimeError) as exc:
+        except Exception as exc:
             print(words(exc), file=log)
             raise
+
+
+@contextmanager
+def quiet(log):
+    """Without a terminal nobody reads what Python prints about a failed thread. The log says that it happened."""
+    before, hook = sys.stderr, threading.excepthook
+    if before is not None and before.isatty():
+        yield
+        return
+    with open(os.devnull, "w", encoding="utf-8") as nowhere:
+        sys.stderr = nowhere
+        threading.excepthook = lambda failed: print(f"A part of Voice Broker failed: {failed.exc_type.__name__}", file=log)
+        try:
+            yield
         finally:
-            sys.stderr = terminal
+            sys.stderr, threading.excepthook = before, hook
 
 
 def phone_services(cfg, root):
@@ -165,9 +175,11 @@ def phone_services(cfg, root):
 
 
 def serve(root):
-    with ipc.owner(root), logged(root) as log:
-        if ipc.stopped_by(root) is not None:
-            raise ValueError("Voice Broker was stopped and stays off. Start it on its page, or run voice-desktop enable first.")
+    with ipc.owner(root), logged(root) as log, quiet(log):
+        off = ipc.Off(root)
+        if off.stop.exists():
+            raise Problem("Voice Broker was stopped and stays off.", "Start it on its page, or run voice-desktop enable first.", kept=UNCHANGED)
+        off.pause.unlink(missing_ok=True)       # left over: whoever paused it has let go of the lock
         cfg = policy.load(root)
         settings = json.loads((root / "desktop.json").read_bytes())
         if cfg.rp_id:
@@ -176,22 +188,21 @@ def serve(root):
             os.environ["PATH"] = os.pathsep.join(settings["path"])
         notifier, keys = phone_services(cfg, root)
         broker = Broker(lambda: cfg, Store(root / "broker.db"), policy.DesktopRunner(),
-                        notifier, Audit(root / "audit.jsonl"), root / "STOP", passkeys=keys,
+                        notifier, Audit(root / "audit.jsonl"), off, passkeys=keys,
                         retention_seconds=workflow.load(root)["retention"] * 86400)
         http = None
         if keys is not None:
             try:
                 http = BoundedHTTPServer(listener_address(cfg.listen), decide_handler(broker))
             except OSError as exc:
-                raise RuntimeError("Something else on this computer uses the place where Voice Broker listens (port 8790), usually a second Voice Broker. "
-                                   "Close it, then start again.") from exc
+                raise Problem("Something else on this computer uses the place where Voice Broker listens (port 8790), usually a second Voice Broker.",
+                              "Close it, then start again.", kept="") from exc
             threading.Thread(target=http.serve_forever, daemon=True).start()
         stop = start_escalator(broker)
         try:
             ready = "Voice Broker ready. Press Ctrl+C to stop."
             print(ready, file=log)
-            if sys.stderr is not log:
-                print(ready, file=sys.stderr, flush=True)
+            print(ready, file=sys.stderr, flush=True)
             ipc.serve(root, broker, stop)
         finally:
             stop.set()
@@ -259,7 +270,7 @@ def open_app(root):
                 file.write(EMPTY_PROFILE)
         open_panel(root, failed=tell)
     except (OSError, ValueError, RuntimeError) as exc:
-        why = words(exc) if isinstance(exc, Problem) or type(exc) in (ValueError, RuntimeError) else f"The profile folder can't be used ({type(exc).__name__})."
+        why = words(exc) if isinstance(exc, Problem) else str(exc) if type(exc) in (ValueError, RuntimeError) else f"The profile folder can't be used ({type(exc).__name__})."
         tell(f"Voice Broker could not open.\n\n{why}\n\nIts settings are in {root}")
         return 1
 
@@ -325,7 +336,7 @@ def run(args):
     elif cmd == "clients":
         print(client_config(root))
     elif cmd == "stop":
-        ipc.ask_to_stop(root)
+        ipc.Off(root).stop.touch()
         print("Stop requested. Running agent turns may continue.")
     elif cmd == "enable":
         with ipc.owner(root):
