@@ -12,7 +12,8 @@
 <main id="main"><h1>Opening your settings…</h1></main></div>
 <div id="save" role="region" aria-label="Unsaved changes" hidden></div>
 <div role="status" id="toast" hidden></div>
-<dialog id="modal"><div id="question"></div><form method="dialog"><button value="no">Cancel</button><button value="yes" id="confirm" class="primary">Continue</button></form></dialog>
+<div role="status" id="progress" class="sr"></div>
+<dialog id="modal" aria-labelledby="ask" aria-describedby="ask-more"><div id="question"></div><form method="dialog"><button value="no">Cancel</button><button value="yes" id="confirm" class="primary">Continue</button></form></dialog>
 <script src="/words.js"></script>
 <script src="/app.js"></script>
 </body></html>

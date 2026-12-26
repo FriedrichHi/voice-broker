@@ -6,7 +6,7 @@ const WORDS = {
   ceiling: {
     name: "Longest permission window",
     line: "No window can be open longer than this.",
-    more: "A permission window lets your assistant start, message and end sessions for a while without asking each time. You open every window yourself with a tap, your phone shows each step, and Stop closes it. The safest choice is No windows: then every single step asks you.",
+    more: "A permission window lets your assistant start, message and end sessions for a while without asking each time. You open every window yourself with a tap, your phone gets a notice about each step, and Stop closes it. The safest choice is No windows: then starting, messaging and ending always need your tap.",
     show: minutes,
     risk: { when: [60, 90, 120], text: "While a window is open, whoever controls your assistant can use it too. A shorter window keeps that time short." },
   },
@@ -23,20 +23,20 @@ const WORDS = {
   },
   limit: {
     name: "Requests per hour",
-    line: "Your phone is asked at most this often in an hour.",
-    more: "This protects you from being flooded until you tap without reading. When the limit is reached, further requests are refused and nothing happens on this computer.",
+    line: "Your assistant can ask for your yes at most this often in an hour.",
+    more: "This protects you from being flooded until you tap without reading. When the limit is reached, further requests that need your yes are refused. Reading and reminders are counted separately.",
     show: (n) => n + " an hour",
   },
   retention: {
     name: "Keep finished requests",
-    line: "What was asked and what came of it. Older entries are deleted when Voice Broker starts.",
-    more: "The entries contain the text of your tasks. A shorter time keeps less of it on this computer. It doesn't touch the audit file, which is a separate record.",
+    line: "What was asked and what came of it. Older entries are cleaned up, at most once a day.",
+    more: "The cleaning happens when Voice Broker starts and while it works. The entries contain the text of your tasks. A shorter time keeps less of it on this computer. It doesn't touch the audit file, which is a separate record.",
     show: (n) => (n === 1 ? "1 day" : n + " days"),
   },
   history: {
     name: "When a session ends",
-    line: "What happens to its questions and answers.",
-    more: "This is about Voice Broker's own copy. Codex and Hermes keep files of their own, which this setting doesn't touch.",
+    line: "What happens to Voice Broker's copy of its questions and answers.",
+    more: "This counts for sessions that end from now on, not for older ones. The text of your tasks also stays in the requests and in the audit file, and Codex and Hermes keep files of their own.",
     values: { retain: "Keep them", "clear-on-end": "Delete them" },
   },
   nudge: {
@@ -46,7 +46,7 @@ const WORDS = {
   },
   combine: {
     name: "One reminder for several requests",
-    line: "Groups everything that waits into one notification.",
+    line: "Puts reminders that are due at the same time into one notification.",
     more: "With this off, each waiting request reminds you separately.",
   },
   cadence: {
@@ -75,8 +75,8 @@ const WORDS = {
   events: {
     name: "Notices on this computer",
     line: "Your browser tells you when a request is finished, as long as this page is open.",
-    more: "The notice only says how a request ended, never what it was about. Your browser asks you once for permission.",
-    values: { off: "Off", failures: "Only when something failed", all: "For every finished request" },
+    more: "The notice only says how a request ended, never what it was about. If many end within a few seconds, some may be missing. Your browser asks you once for permission.",
+    values: { off: "Off", failures: "Only when something failed", all: "For finished requests" },
   },
   speech: {
     name: "Length of spoken answers",
@@ -132,14 +132,14 @@ const WORDS = {
   hermes: { name: "Hermes", line: "Your assistant may ask for Hermes sessions in your project folder." },
   codexModel: {
     name: "Codex model",
-    line: "Leave it empty to use the one Codex is set to.",
-    more: "Enter the model's exact name. Voice Broker can't check whether your account may use it. If not, the session ends with an error.",
+    line: "Leave it empty to use Codex's own default. What you set in Codex's settings file doesn't count here.",
+    more: "Enter the model's exact name. Voice Broker can't check whether your account may use it. If not, the session's next step fails.",
     hint: "Codex decides",
   },
   hermesModel: {
     name: "Hermes model",
     line: "Leave it empty to use the built-in choice.",
-    more: "Enter the model's exact name. Voice Broker can't check whether your account may use it. If not, the session ends with an error.",
+    more: "Enter the model's exact name. Voice Broker can't check whether your account may use it. If not, the session's next step fails.",
     hint: "Built-in choice",
   },
   effort: {
@@ -203,14 +203,14 @@ const SESSION = {
   failed: "Failed",
   "not-started": "Never started",
   lost: "Unknown, look at the folder",
-  "stop-unverified": "Stopped, but not confirmed",
+  "stop-unverified": "Asked to stop. Something may still run",
 };
 const PLACES = {
   settings: ["Settings and records", "Everything Voice Broker keeps about you: settings, the access token, passkeys and the records below."],
-  requests: ["Requests", "What was asked and what came of it, with the text of your tasks. Older entries go after the time you chose."],
-  audit: ["Audit file", "Audit file: every request and decision, with the text of each task. It is never cleared by these settings. It also notes the internet address of the device that decided. The oldest part goes after about 60 MB."],
-  sessions: ["Session conversations", "Questions and answers of your Codex and Hermes sessions. They stay unless you choose Delete them under Permissions."],
+  requests: ["Requests", "What was asked and what came of it, with the text of your tasks. Finished ones are cleaned up after the time you chose."],
+  audit: ["Audit file", "Audit file: requests and decisions, with the text of each task. It is never cleared by these settings. It also notes the network address a decision came from, which may be that of a program in front. The oldest part goes after about 60 MB."],
+  sessions: ["Session conversations", "Questions and answers of your Codex and Hermes sessions. They stay unless you chose Delete them under Permissions before a session ended."],
   log: ["Log", "What Voice Broker said since its last start. Useful when something doesn't work."],
   program: ["The program itself", "Voice Broker and the Python it runs with. No settings are in here."],
-  workspace: ["Your project folder", "The only folder in which sessions work."],
+  workspace: ["Your project folder", "The folder that sessions are started for."],
 };

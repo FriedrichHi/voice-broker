@@ -84,7 +84,7 @@ def check_tools(tools, agents=None):
         path = Path(location)
         if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
             raise Problem(f"{NAMES[name]} is no longer where it was when you set it up.",
-                          f"Install {NAMES[name]} there again, or switch it off under Agents.", field="agents",
+                          f"Install {NAMES[name]} there again" + ("." if name == "git" else ", or switch it off under Agents."), field="agents",
                           detail=f"{name} missing or not executable", kept=UNCHANGED)
         if os.name == "nt" and (path.suffix.lower() != ".exe" or len(path.drive) != 2):
             raise Problem(f"The {NAMES[name]} that was found can't be used.",

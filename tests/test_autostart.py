@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import pytest
 
 from voice_broker import autostart, server
+from voice_broker.desktop import location
 from voice_broker.problems import Problem
+
 
 
 @pytest.fixture(params=["linux", "darwin"])
@@ -24,31 +26,48 @@ def system(request, tmp_path, monkeypatch):
 
 def test_on_and_off(system):
     file = autostart._file()
-    assert autostart.state() == "off" and not file.exists()
-    autostart.switch(True)
-    autostart.switch(True)
-    assert autostart.state() == "on"
+    assert autostart.state(location()) == "off" and not file.exists()
+    autostart.switch(True, location())
+    autostart.switch(True, location())
+    assert autostart.state(location()) == "on"
     if system == "darwin":
-        assert plistlib.loads(file.read_bytes())["ProgramArguments"] == [autostart.program(), *autostart.SERVE]
+        assert plistlib.loads(file.read_bytes())["ProgramArguments"] == [autostart.program(), *autostart.serve(location())]
     else:
         line = next(l for l in file.read_text().splitlines() if l.startswith("Exec="))
         # First the file format takes away one level of backslashes, then the command line is split.
         said = subprocess.run(["sh", "-c", "printf '%s\\n' " + line[5:].replace("\\\\", "\\")], capture_output=True, text=True)
-        assert said.stdout.splitlines() == [autostart.program(), *autostart.SERVE]
-    autostart.switch(False)
-    autostart.switch(False)
-    assert autostart.state() == "off" and not file.exists()
+        assert said.stdout.splitlines() == [autostart.program(), *autostart.serve(location())]
+    autostart.switch(False, location())
+    autostart.switch(False, location())
+    assert autostart.state(location()) == "off" and not file.exists()
 
 
 def test_an_entry_of_somebody_else_stays(system):
     file = autostart._file()
     file.parent.mkdir(parents=True)
     file.write_text("mine")
-    assert autostart.state() == "other"
+    assert autostart.state(location()) == "other"
     for on in (True, False):
         with pytest.raises(Problem, match="didn't make"):
-            autostart.switch(on)
+            autostart.switch(on, location())
     assert file.read_text() == "mine"
+
+
+def test_another_profile_is_named_and_kept_apart(system):
+    other = Path("/data/second one")
+    assert autostart.serve(other)[-3:] == ["--profile", str(other), "serve"] and "--profile" not in autostart.serve(location())
+    autostart.switch(True, other)
+    assert autostart.state(other) == "on" and autostart.state(location()) == "other"
+    with pytest.raises(Problem):
+        autostart.switch(True, location())
+
+
+def test_a_damaged_entry_is_not_ours(system):
+    file = autostart._file()
+    file.parent.mkdir(parents=True)
+    for damaged in (b"<?xml version='1.0'?><plist><dict>", b"\xff\xfe", b""):
+        file.write_bytes(damaged)
+        assert autostart.state(location()) == "other"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the registry")
@@ -57,15 +76,20 @@ def test_on_windows(monkeypatch):
     monkeypatch.setattr(autostart, "RUN_KEY", r"Software\VoiceBrokerTest")
     import winreg
     try:
-        assert autostart.state() == "off"
-        autostart.switch(True)
-        assert autostart.state() == "on"
-        autostart.switch(False)
-        assert autostart.state() == "off"
-        autostart._registry(value="something else")
-        assert autostart.state() == "other"
+        assert autostart.state(location()) == "off"
+        monkeypatch.setattr(autostart, "_task", lambda: True)
+        assert autostart.state(location()) == "task"
+        with pytest.raises(Problem, match="unlogin"):
+            autostart.switch(True, location())
+        monkeypatch.setattr(autostart, "_task", lambda: False)
+        autostart.switch(True, location())
+        assert autostart.state(location()) == "on"
+        autostart.switch(False, location())
+        assert autostart.state(location()) == "off"
+        autostart._registry(location(), value="something else")
+        assert autostart.state(location()) == "other"
         with pytest.raises(Problem):
-            autostart.switch(False)
+            autostart.switch(False, location())
     finally:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, autostart.RUN_KEY)
 
