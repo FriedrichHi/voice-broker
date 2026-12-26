@@ -233,7 +233,7 @@ exec {sys.executable} -I -c "import sys; sys.version_info = {version}; exec(sys.
     done = subprocess.run(["sh", str(BASE / "desktop/Linux.sh")], env={"HOME": str(tmp_path), "PATH": str(tools)},
                           capture_output=True, text=True)
     assert done.returncode == 1 and ("Python 3.12 or newer" in done.stderr) == refused
-    assert ("python3-venv" in done.stderr) != refused and not (tmp_path / ".local").exists()
+    assert ("private folder" in done.stderr) != refused and "Nothing" in done.stderr and not (tmp_path / ".local").exists()
 
 
 def test_the_page_and_the_icon_show_the_same_logo():
