@@ -65,7 +65,7 @@ window.previewCall = async (op, b) => {
   if (op === "qr") return { url: "Sample only · https://notify.example.org/voice-sample", image: d.sample };
   if (op === "pair") {
     if (b.code !== "123456") throw Object.assign(Error(), { problem: { what: "That code doesn't match.", do: "In this preview it is 123456.", kept: "Nothing was saved.", field: "code" } });
-    if (!d.pending || b.revision !== d.pending.revision) throw Object.assign(Error(), { problem: { what: "There is no code waiting any more.", do: "Request a new code.", kept: "Nothing was saved.", action: "cancel" } });
+    if (!d.pending || b.revision !== d.pending.revision) throw Object.assign(Error(), { problem: { what: "There is no code waiting any more.", do: "Choose Start over for a new code. What you entered stays, except the access token.", kept: "Nothing was saved.", action: "cancel" } });
     const { ntfy, topic, approval, agents, workspace } = d.pending;
     d.phone = { ntfy, topic, approval };
     d.agents = agents;

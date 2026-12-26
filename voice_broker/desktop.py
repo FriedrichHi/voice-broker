@@ -144,7 +144,7 @@ def serve(root):
             try:
                 http = BoundedHTTPServer(listener_address(cfg.listen), decide_handler(broker))
             except OSError as exc:
-                raise RuntimeError("Another program is using port 8790 on this computer, perhaps a second Voice Broker. "
+                raise RuntimeError("Something else on this computer uses the place where Voice Broker listens (port 8790), usually a second Voice Broker. "
                                    "Close it, then start again.") from exc
             threading.Thread(target=http.serve_forever, daemon=True).start()
         stop = start_escalator(broker)
@@ -156,6 +156,14 @@ def serve(root):
             if http:
                 http.shutdown()
                 http.server_close()
+
+
+def command(root):
+    """How to call this installation from a terminal, for the things that have no button."""
+    call = f'"{Path(sys.executable).absolute()}" -I -m voice_broker.desktop'
+    if os.name == "nt":
+        call = "& " + call          # PowerShell takes a quoted path for a text otherwise
+    return call if root == location() else f'{call} --profile "{root}"'
 
 
 def client_config(root):

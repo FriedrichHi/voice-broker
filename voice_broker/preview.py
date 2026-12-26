@@ -19,7 +19,7 @@ def build():
                 available=dict(git=True, codex=True, hermes=True), phone=None, workspace="", missing=[], pending=None,
                 clients=["# Preview only. Your installation generates a Codex TOML block.",
                          "# Preview only. Your installation generates a Hermes YAML block."],
-                port="8790", topic=topic, compose=(UI / "ntfy.yaml").read_text(),
+                port="8790", command="voice-desktop", topic=topic, compose=(UI / "ntfy.yaml").read_text(),
                 sample=segno.make_qr(origin + "/" + topic).png_data_uri(scale=5))
     nonce = secrets.token_urlsafe(16)
     csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "

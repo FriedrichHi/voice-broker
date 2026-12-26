@@ -18,13 +18,19 @@ const nav = {
   transfer: "Copy settings",
   help: "Help",
 };
-const STEPS = { welcome: "Welcome", choose: "Agents and folder", phone: "Your phone", summary: "Summary", code: "Code", finish: "Done" };
+const STEPS = { welcome: "Welcome", choose: "Agents and folder", phone: "Your phone", summary: "Summary", code: "Code from your phone", finish: "Done" };
 const FIELD_STEP = { agents: "choose", workspace: "choose", ntfy: "phone", topic: "phone", secret: "phone", approval: "phone" };
+const GUIDE = "https://github.com/FriedrichHi/voice-broker/blob/main/docs/setup-ui.md";
 const LINKS = {
   git: ["Get Git", "https://git-scm.com/downloads"],
   codex: ["Get Codex", "https://developers.openai.com/codex/cli"],
   hermes: ["Get Hermes", "https://hermes-agent.nousresearch.com"],
+  phone: ["Get the app", "https://docs.ntfy.sh/subscribe/phone/"],
+  server: ["How to run one", GUIDE + "#optional-private-ntfy-server"],
+  address: ["What Tailscale is", "https://tailscale.com/kb/1151/what-is-tailscale"],
+  guide: ["Open the guide", GUIDE],
 };
+const away = (name) => `<a href="${LINKS[name][1]}" target="_blank" rel="noreferrer">${LINKS[name][0]}</a>`;
 const SLOW_MS = 8000;
 let token = "",
   page = "home",
@@ -75,11 +81,11 @@ async function api(op, data = {}) {
     });
     result = await response.json();
   } catch {
-    throw trouble("This page lost its connection to Voice Broker's settings.", "Open Voice Broker again with its icon, or from the terminal.", "What you saved is still there. Voice Broker itself may still be running.");
+    throw trouble("This page lost its connection to Voice Broker's settings.", "Open Voice Broker again from the Start menu, the app menu, or with its icon.", "What you saved is still there. Voice Broker itself may still be running.");
   }
   if (!response.ok)
     throw new Trouble(
-      result.problem || { what: "This page is no longer valid.", do: "Open Voice Broker again with its icon, or from the terminal.", kept: "What you saved is still there." },
+      result.problem || { what: "This page is no longer valid.", do: "Open Voice Broker again from the Start menu, the app menu, or with its icon.", kept: "What you saved is still there." },
     );
   return result;
 }
@@ -263,13 +269,13 @@ const flowScreens = {
     `<h1 tabindex="-1">Let your assistant work here. You decide on your phone.</h1>
 <p class="lead">Voice Broker lets an AI assistant start and guide coding sessions on this computer. Whatever changes something is sent to your phone first.</p>
 <div id="trouble"></div>${bridge()}
-<section><h2>What you need</h2>
-${row("A coding agent and Git", `Codex or Hermes, and a project folder that uses Git.`, s.available.git && (s.available.codex || s.available.hermes) ? mark("Found", "good") : mark("Not found yet", "bad"))}
-${row("Your phone with the ntfy app", "ntfy is a free app that shows notifications from a server you choose.")}
-${row("An ntfy server with a login", "It has to keep strangers out. If you don't have one, the guide shows how to run your own.")}
-${row("A private web address for this computer", "So that your phone can open the page where you approve. Tailscale is one way to get one.")}
+<section><h2>What you need</h2><p>Four things. The first is looked up for you, the other three you get yourself. If words like server and Git are new to you, do this together with somebody who knows them.</p>
+${row("A coding agent and Git", `Codex or Hermes on this computer. The ChatGPT app or website alone isn't enough. Git keeps track of changes in your project folder.`, s.available.git && (s.available.codex || s.available.hermes) ? mark("Found", "good") : mark("Not found yet", "bad"))}
+${row("Your phone with the ntfy app", "ntfy is a free app that shows notifications from a server you choose.", away("phone"))}
+${row("An ntfy server with a login", "It passes the messages to your phone and has to keep strangers out. Without one nothing can reach your phone.", away("server"))}
+${row("A private web address for this computer", "So that your phone, and nobody else, can open the page where you approve. One way is Tailscale, on this computer and on your phone.", away("address"))}
 ${s.older ? row("An earlier installation is still here", "It came from the source code and isn't needed any more. What runs and where says how to remove it.") : ""}
-<p>The phone part takes the longest if you start from nothing. You can stop at any point and go on later.</p></section>
+<p>The server takes the longest if you start from nothing. Nothing is saved until you enter a code from your phone, so you can stop at any point and start again later.</p></section>
 ${controls(button("step-choose", "Set it up", "primary"), button("skip", "Look around first"))}`,
   choose: () => {
     const [open, more] = info("the project folder", "<p>Sessions can change every file in this folder, and nothing outside it. Use a copy you could do without, not your only one. Keep passwords and keys out of it. Git makes it possible to see and undo changes.</p>");
@@ -284,28 +290,30 @@ ${controls(button("step-choose", "Set it up", "primary"), button("skip", "Look a
       )
       .join("")}
 ${row("Git", s.available.git ? "Found on this computer." : `Needed for the project folder. <a href="${LINKS.git[1]}" target="_blank" rel="noreferrer">${LINKS.git[0]}</a>, then choose Look again.`, s.available.git ? mark("Ready", "good") : mark("Missing", "bad"))}</fieldset>
-<div class="field" data-field="workspace"><div class="name"><label for="in-workspace">Project folder</label>${open}</div><p id="line-workspace">The full path of one folder that uses Git. Sessions work only in there.</p>${more}<input id="in-workspace" type="text" data-setup="workspace" value="${esc(setup.workspace)}" placeholder="${esc(example())}" aria-describedby="line-workspace" autocomplete="off" spellcheck="false"></div>
+<div class="field" data-field="workspace"><div class="name"><label for="in-workspace">Project folder</label>${open}</div><p id="line-workspace">The full path of one folder that uses Git. Sessions work only in there.${s.platform === "win32" ? " In Explorer, open the folder, click into the address bar and copy what it shows." : ""}</p>${more}<input id="in-workspace" type="text" data-setup="workspace" value="${esc(setup.workspace)}" placeholder="${esc(example())}" aria-describedby="line-workspace" autocomplete="off" spellcheck="false"></div>
 ${controls(button("step-welcome", "Back"), button("refresh", "Look again"), button("choose-done", "Next", "primary"))}`;
   },
   phone: () =>
     `<h1 tabindex="-1">Connect your phone</h1><p class="lead">Two addresses and a token. Each one has an explanation behind the i.</p><div id="trouble"></div>
 <section><h2>Notifications</h2><p>Install the <a href="https://docs.ntfy.sh/subscribe/phone/" target="_blank" rel="noreferrer">ntfy app</a> on your phone, add your server and sign in there.</p>
-${textField("ntfy", "Address of your ntfy server", "For example https://notify.example.org", `<p>ntfy passes short messages from this computer to your phone. The server has to ask for a login, because whoever can read your messages can also approve requests. You can run your own: ${button("compose", "Download a starter file", "quiet")} and follow the guide in docs/setup-ui.md.</p>`, 'inputmode="url"')}
+${textField("ntfy", "Address of your ntfy server", "For example https://notify.example.org", `<p>ntfy passes short messages from this computer to your phone. The server has to ask for a login, because whoever can read your messages can also approve requests. You can run your own: ${button("compose", "Download a starter file", "quiet")} and follow the guide: ${away("server")}.</p>`, 'inputmode="url"')}
 ${textField("topic", "Topic", "The name of the channel your phone listens to. This one was made up for you.", "<p>A topic is like a channel. The name has to be the same here and in the app. Allow only your phone to read it. A name that is hard to guess is not enough by itself.</p>")}
 ${controls(button("qr", "Show as QR code"), button("generate", "Make up a new name"))}
 ${qr ? `<figure class="qr"><img src="${esc(qr.image)}" alt="QR code with the address of the topic"><figcaption>${esc(qr.url)}<br>Contains only this address, no token. If your camera opens a browser, type the name into the app instead.</figcaption></figure>` : ""}
-${textField("secret", "Access token", "Lets this computer send to the topic. Made on your ntfy server, usually starts with tk_.", "<p>Make a separate user on your ntfy server who may only write to this topic, and a token for that user. The token is saved on this computer, in a file only you can read. It is never shown again and never copied to another computer.</p>")}</section>
+${textField("secret", "Access token", "A key that lets this computer send to the topic. You make it on your ntfy server. It usually starts with tk_.", `<p>Make a separate user on your ntfy server who may only write to this topic, and a token for that user. The guide has the commands: ${away("server")}. The token is saved on this computer, in a file only you can read. It is never shown again and never copied to another computer.</p>`)}</section>
 <section><h2>Your approval page</h2>
-${textField("approval", "Private address of this computer", "The address your phone opens to approve. For example https://phone.example.org", `<p>Your phone needs a protected way to this computer, and nobody else should have it. One way is Tailscale on both devices, and on this computer the command <code>tailscale serve --bg ${port()}</code>. It shows you the address to enter here. Any other private address works too, if it leads to port ${port()} on this computer. Never forward the address of this settings page.</p>`, 'inputmode="url"')}</section>
+${textField("approval", "Private address of this computer", "The address your phone opens to approve. For example https://phone.example.org", `<p>Your phone needs a protected way to this computer, and nobody else should have it. One way is Tailscale, a private network between your own devices. Install it here and on your phone, then run this command on this computer: <code>tailscale serve --bg ${port()}</code> It shows you the address to enter here. Any other private address works too, if it leads to port ${port()} on this computer. Never forward the address of this settings page.</p>`, 'inputmode="url"')}</section>
 ${controls(button("step-choose", "Back"), button("phone-done", "Next", "primary"))}`,
   summary: () => {
     const list = setup.agents.map((a) => agentName[a]).join(" and ");
     return `<h1 tabindex="-1">Before anything is saved</h1><p class="lead">Read this once. The next step checks everything and sends a code to your phone.</p><div id="trouble"></div>
 <dl class="facts"><dt>Agents</dt><dd>${esc(list)}</dd><dt>Sessions work in</dt><dd class="path">${esc(setup.workspace)}</dd><dt>Messages go to</dt><dd class="path">${esc(setup.ntfy)}, topic ${esc(setup.topic)}</dd><dt>You approve at</dt><dd class="path">${esc(setup.approval)}</dd>
 <dt>Saved on this computer</dt><dd>These choices and the access token, in a folder only you can read.</dd>
-<dt>Leaves this computer</dt><dd>Each request, with the text of the task, goes to your ntfy server and to your phone. Codex and Hermes talk to the companies that run their models.</dd>
+<dt>Leaves this computer</dt><dd>Each request, with the text of the task, goes to your ntfy server and to your phone. Your tasks, the files that Codex or Hermes read and their answers go to the company that runs the model. Choose a folder without anything that must not go there.</dd>
+<dt>Who can approve</dt><dd>Everybody who can read the topic on your ntfy server. Allow only your phone to read it.</dd>
+<dt>Works while</dt><dd>This computer is switched on, awake and online.</dd>
 <dt>Starts by itself</dt><dd>Nothing. You can switch that on later.</dd>
-<dt>Runs without asking you</dt><dd>Listing sessions and reading their answers. Starting, messaging and ending take your tap or a window you opened. Interrupting always takes your tap.</dd></dl>
+<dt>Runs without asking you</dt><dd>Listing sessions and reading their answers. Starting, messaging and ending take your tap, or a permission window: a time you allow with one tap, in which it need not ask each time. Interrupting always takes your tap.</dd></dl>
 ${progress()}
 ${busy ? controls(button("halt", "Stop checking")) : controls(button("step-phone", "Back"), button("send", "Check and send a code", "primary"))}`;
   },
@@ -319,7 +327,7 @@ ${busy ? controls(button("halt", "Stop checking")) : controls(button("step-phone
 ${progress()}${controls(button("cancel", "Start over"), button("pair", "Save and start", "primary"))}`
       : flowScreens.summary(),
   finish: () =>
-    `<h1 tabindex="-1">${s.online ? "Voice Broker is ready" : "Your setup is saved"}</h1><p class="lead">${s.online ? "Your phone is connected and Voice Broker is running." : "Your phone is connected. Voice Broker isn't running yet."}</p><div id="trouble"></div>${bridge()}
+    `<h1 tabindex="-1">${s.online ? "Voice Broker is ready" : "Your setup is saved"}</h1><p class="lead">${s.online ? "Your phone is connected and Voice Broker is running. It works while this computer is switched on, awake and online." : "Your phone is connected. Voice Broker isn't running yet."}</p><div id="trouble"></div>${bridge()}
 ${s.online ? "" : controls(button("start", "Start Voice Broker", "primary"))}
 <section><h2>One more step: tell your assistant</h2><p>Your assistant has to know that Voice Broker is there. Copy the text for the program you use into its settings file, then restart that program.</p>${clients()}</section>
 <section><h2>Try it</h2>${row("Send a test request to your phone", "It does nothing, whether you approve it or not.", button("tap", "Send a test", "", !s.online))}${autostartRow()}</section>
@@ -366,7 +374,7 @@ async function runSteps(steps) {
 // -- pages ---------------------------------------------------------------------------------------
 const stateLine = () =>
   lost
-    ? ["Connection lost", "This page no longer knows whether Voice Broker runs. Open Voice Broker again with its icon, or from the terminal."]
+    ? ["Connection lost", "This page no longer knows whether Voice Broker runs. Open Voice Broker again from the Start menu, the app menu, or with its icon."]
     : s.busy
       ? ["Not answering right now", "It runs, but is busy. This page asks again in a few seconds."]
       : s.online
@@ -384,7 +392,7 @@ const clients = () =>
   s.clients
     .map((v, i) => {
       const name = i ? "Hermes" : "Codex";
-      return `<details class="client"><summary>${name}</summary><p>${i ? "Add this under mcp_servers in Hermes's settings file. Leave the line “trust: untrusted” as it is." : "Add this to the file config.toml in the folder .codex of your home folder."}</p><pre tabindex="0">${esc(v)}</pre>${controls(button("copy-" + i, "Copy the text"))}</details>`;
+      return `<details class="client" ${s.agents.length === 1 && s.agents[0] === name.toLowerCase() ? "open" : ""}><summary>${name}</summary><p>${i ? "Add this under mcp_servers in Hermes's settings file. Leave the line “trust: untrusted” as it is." : `Add this to the end of this file: <span class="path">${s.platform === "win32" ? "%USERPROFILE%\\.codex\\config.toml" : "~/.codex/config.toml"}</span>`}</p><pre tabindex="0">${esc(v)}</pre>${controls(button("copy-" + i, "Copy the text"))}</details>`;
     })
     .join("") + "<p>Then ask your assistant: “Use voice-broker and check desktop.status.” It should answer “Desktop broker ready”.</p>";
 const autostartRow = () => {
@@ -410,7 +418,7 @@ const pages = {
       (todo.length ? section("Still to do", "", todo.map((t) => row(...t)).join("")) : "") +
       section(
         "Open now",
-        "Windows that let your assistant work without asking each time, and sessions.",
+        "Permission windows, in which your assistant need not ask each time, and sessions.",
         s.windows.map((w) => row(w.sessions.length ? "Window for " + esc(w.sessions.join(", ")) : "Window for all sessions", "Open until " + time(w.until))).join("") +
           s.sessions.map((a) => row(esc(a.name), esc(agentName[a.agent] || a.agent), mark(SESSION[a.status] || a.status))).join("") +
           (s.busy ? '<p class="risk">Voice Broker is busy, so windows may be open that this page can\'t show right now.</p>' : "") +
@@ -445,7 +453,7 @@ const pages = {
         ? s.keys.map((k) => row("Passkey " + esc(k.prefix), "Added " + new Date(k.created * 1000).toLocaleDateString())).join("")
         : '<p class="empty">No passkey yet.</p>') +
       controls(button("enrol", "Send a link to add one", "", !s.online)) +
-      "<p>The link works once, for 15 minutes. To remove a passkey, run voice-desktop devices and then voice-desktop remove with the ID it shows.</p></section>" +
+      `<p>The link works once, for 15 minutes. To remove a passkey, type this in a terminal, then the same with remove and the ID it shows instead of devices:</p><pre tabindex="0">${esc(s.command)} devices</pre></section>` +
       activity()
     );
   },
@@ -510,7 +518,7 @@ const pages = {
           ? row("To your ntfy server", `Each request with the text of its task, reminders, and notices about steps in a window. Goes to <span class="path">${esc(s.phone.ntfy)}</span> and from there to your phone. The buttons in these messages work for everybody who can read the topic. How ntfy delivers them, and through whom, depends on your server and phone.`)
           : row("Nothing yet", "No phone is connected.")) +
           (s.phone ? row("Through your private address", "Your phone opens the full request there and sends back your decision. Whoever runs that address, or a program in front of it, can see both. Use your own and switch off its request log.") : "") +
-          row("To your assistant", "When it connects: your wishes under How it talks to you, with your own words. Without asking you: the list of actions, the path of your project folder, requests with their text, state and results, also those that wait or were refused, and the names, questions and answers of sessions. It may pass all of this on to the company behind it.") +
+          row("To your assistant", "When it connects: your wishes under How it talks to you, with your own words. Without asking you: the list of actions, the path of your project folder, requests with their text, state and results, also those that wait or were refused, and the names, questions and answers of sessions. It may pass all of this on to the company that runs it, for example OpenAI or Anthropic.") +
           row("From Codex and Hermes", "Your tasks, the files they read and the results go to the company that runs the model. Codex also reports its use to OpenAI unless that is switched off."),
       ) +
       section(
@@ -586,7 +594,7 @@ function theme() {
   const v = themeOverride || draft?.appearance || "system";
   const dark = v === "dark" || (v === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.classList.toggle("dark", dark);
-  $("#theme").textContent = dark ? "Light" : "Dark";
+  $("#theme").textContent = dark ? "Light mode" : "Dark mode";
   $("#theme").setAttribute("aria-label", dark ? "Switch to light" : "Switch to dark");
 }
 function service() {
@@ -843,7 +851,7 @@ async function act(id) {
 async function review(text) {
   const result = await api("preview", { text });
   if (result.revision !== s.revision)
-    throw trouble("The settings were changed in another window.", "Load the current ones, then choose the file again.", "Nothing was changed.", { action: "reload" });
+    throw trouble("The settings were changed in another open Voice Broker page.", "Load the current ones, then choose the file again.", "Nothing was changed.", { action: "reload" });
   profile = text;
   changes = result.changes;
   render(false);
@@ -1008,7 +1016,7 @@ async function init() {
       lost = true;
       service();
       if (!flow && page === "home" && !$("#modal").open) render(false);
-      toast("This page lost its connection. Open Voice Broker again with its icon, or from the terminal.");
+      toast("This page lost its connection. Open Voice Broker again from the Start menu, the app menu, or with its icon.");
     }
   }, 8000);
 }
