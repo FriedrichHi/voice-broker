@@ -212,6 +212,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
                  max_connections: int = MAX_HTTP_CONNECTIONS) -> None:
         super().__init__(address, handler)
         self._slots = threading.BoundedSemaphore(max_connections)
+        self._timers: dict[Any, threading.Timer] = {}
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
@@ -224,13 +225,24 @@ class BoundedHTTPServer(ThreadingHTTPServer):
             raise
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
-        timer = threading.Timer(HTTP_DEADLINE_SECONDS, _cut, args=(request,))
-        timer.start()
+        self._timers[request] = self._cut_after(request, HTTP_DEADLINE_SECONDS)
         try:
             super().process_request_thread(request, client_address)
         finally:
-            timer.cancel()
+            self._timers.pop(request).cancel()
             self._slots.release()
+
+    def _cut_after(self, request: Any, seconds: float) -> threading.Timer:
+        timer = threading.Timer(seconds, _cut, args=(request,))
+        timer.daemon = True
+        timer.start()
+        return timer
+
+    def allow(self, request: Any, seconds: float) -> None:
+        """More time to answer one request. Only for one that was read whole and allowed: until then the
+        short deadline counts, so that a stranger can't hold a thread."""
+        self._timers[request].cancel()
+        self._timers[request] = self._cut_after(request, seconds)
 
 
 def _cut(request: socket.socket) -> None:

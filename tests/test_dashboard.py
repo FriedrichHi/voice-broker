@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import threading
 import time
@@ -352,44 +353,182 @@ def test_a_place_can_only_be_named(panel, monkeypatch):
     assert len(opened) == 1
 
 
+class Gone:
+    """A broker that says something in its log and ends."""
+    returncode = 1
+
+    def __init__(self, command, **_):
+        with pytest.raises(RuntimeError), desktop.logged(Path(command[command.index("--profile") + 1])):
+            raise RuntimeError("Port 8790 is taken. Close the other program.")
+
+    def poll(self):
+        return 1
+
+
 def test_a_start_that_fails_says_why(panel, monkeypatch):
-    class Gone:
-        returncode = 1
-
-        def __init__(self, command, stderr, **_):
-            stderr.write(b"something first\nPort 8790 is taken. Close the other program.\n")
-
-        def poll(self):
-            return 1
+    (panel.root / desktop.LOG).write_text("Voice Broker ready.\n" * 5000)          # of an earlier run
+    (panel.root / desktop.LOG).chmod(0o600)
     monkeypatch.setattr(dashboard.subprocess, "Popen", Gone)
     found = error_of(panel, op="start")
     assert found["do"].startswith("Port 8790 is taken") and found["action"] == "log"
-    assert "something first" in panel.act(dict(op="log"))["text"]
+    text = panel.act(dict(op="log"))["text"]
+    assert text.startswith("Started 20") and "ready" not in text
+    (panel.root / desktop.LOG).write_text("x" * 90000)
+    assert len(panel.act(dict(op="log"))["text"]) == dashboard.LOG_SHOWN
     if os.name != "nt":
-        assert (panel.root / dashboard.LOG).stat().st_mode & 0o077 == 0
+        assert (panel.root / desktop.LOG).stat().st_mode & 0o077 == 0
 
 
-def test_stop_answers_when_the_broker_is_gone(panel):
-    let_go = threading.Event()
+class Broker:
+    """Holds the lock like the real one, and lets go a moment after it is asked to stop."""
 
-    def broker():
-        with desktop_ipc.owner(panel.root):
-            held.set()
-            while not (panel.root / "STOP").exists():
-                time.sleep(.02)
-            time.sleep(.4)
-            let_go.set()
-    held = threading.Event()
-    thread = threading.Thread(target=broker)
-    thread.start()
-    assert held.wait(5)
+    def __init__(self, root, obeys=True):
+        self.root, self.held, self.gone, self.release = root, threading.Event(), threading.Event(), threading.Event()
+        self.obeys = obeys
+        self.thread = threading.Thread(target=self.run)
+        self.thread.start()
+        assert self.held.wait(5)
+
+    def run(self):
+        with desktop_ipc.owner(self.root):
+            self.held.set()
+            while not self.release.is_set() and not (self.obeys and (self.root / "STOP").exists()):
+                time.sleep(.01)
+            time.sleep(.2)
+            self.gone.set()
+
+
+@pytest.fixture
+def brokers(panel, monkeypatch):
+    """Starting one from the page starts a pretend one."""
+    made = []
+
+    def start(root, mark=None):
+        with desktop_ipc.owner(root):
+            if mark is not None and desktop_ipc.stopped_by(root) != mark:
+                return
+            (root / "STOP").unlink(missing_ok=True)
+        made.append(Broker(root))
+    monkeypatch.setattr(dashboard, "start", start)
+    start(panel.root)
+    yield made
+    for broker in made:
+        broker.release.set()
+        broker.thread.join(5)
+
+
+def save(panel, **change):
+    prefs = workflow.load(panel.root)
+    return panel.act(dict(op="save", prefs=dict(prefs, **change), revision=dashboard.revision(prefs), restart=True))
+
+
+def test_stop_answers_when_the_broker_is_gone(panel, brokers):
     panel.act(dict(op="stop"))
-    assert let_go.is_set()
-    thread.join()
+    assert brokers[0].gone.is_set() and desktop_ipc.stopped_by(panel.root) == ""
 
 
-def test_settings_are_checked_before_anything_is_stopped(panel):
+def test_stop_says_when_the_broker_is_still_there(panel, monkeypatch):
+    monkeypatch.setattr(dashboard, "STOP_SECONDS", .2)
+    broker = Broker(panel.root, obeys=False)
+    try:
+        assert error_of(panel, op="stop")["what"] == "Voice Broker hasn't stopped yet."
+    finally:
+        broker.release.set()
+        broker.thread.join(5)
+
+
+def test_saving_pauses_a_running_broker(panel, brokers):
+    assert save(panel, window=10)["prefs"]["window"] == 10
+    assert len(brokers) == 2 and brokers[0].gone.is_set() and not brokers[1].gone.is_set()
+    prefs = workflow.load(panel.root)
+    with pytest.raises(desktop_ipc.Running):            # nobody agreed to a pause
+        panel.act(dict(op="save", prefs=dict(prefs, window=30), revision=dashboard.revision(prefs)))
+    assert workflow.load(panel.root) == prefs and len(brokers) == 2
+
+
+def test_everything_is_checked_before_anything_is_stopped(panel, brokers):
     good = workflow.load(panel.root)
-    assert panel.act(dict(op="check", part="prefs", prefs=good)) == {}
-    assert error_of(panel, op="check", part="prefs", prefs=dict(good, quiet="22:00-"))["field"] == "quiet"
-    assert error_of(panel, op="check", part="prefs", prefs=dict(good, codexModel="a model"))["field"] == "codexModel"
+    was = dashboard.revision(good)
+    for change, revision, field in ((dict(quiet="22:00-"), was, "quiet"), (dict(codexModel="a model"), was, "codexModel"),
+                                    (dict(window=10), "an older one", "")):
+        found = error_of(panel, op="save", prefs=dict(good, **change), revision=revision, restart=True)
+        assert found["field"] == field
+    settings = json.loads((panel.root / "desktop.json").read_bytes())
+    (panel.root / "desktop.json").write_text(json.dumps(dict(settings, tools={"git": sys.executable, "codex": "/gone/codex"})))
+    workflow.save_private(panel.root / "workflow.json", dict(good, codex=False))
+    off = workflow.load(panel.root)
+    assert error_of(panel, op="save", prefs=dict(off, codex=True), revision=dashboard.revision(off), restart=True)["field"] == "agents"
+    assert len(brokers) == 1 and not brokers[0].gone.is_set() and desktop_ipc.stopped_by(panel.root) is None
+
+
+def test_a_stop_during_a_restart_counts(panel, brokers, monkeypatch):
+    write = panel.write
+
+    def stopped_meanwhile(body):
+        write(body)
+        desktop_ipc.ask_to_stop(panel.root)             # the owner, on another page
+    monkeypatch.setattr(panel, "write", stopped_meanwhile)
+    assert save(panel, window=10)["stopped"]
+    assert len(brokers) == 1 and workflow.load(panel.root)["window"] == 10
+
+
+def test_a_broker_that_is_being_stopped_is_not_restarted_by_saving(panel):
+    broker = Broker(panel.root, obeys=False)
+    desktop_ipc.ask_to_stop(panel.root)
+    try:
+        with pytest.raises(desktop_ipc.Running):
+            save(panel, window=10)
+    finally:
+        broker.release.set()
+        broker.thread.join(5)
+    assert desktop_ipc.stopped_by(panel.root) == ""
+
+
+def test_saved_but_not_started_says_both(panel, brokers, monkeypatch):
+    def fails(root, mark=None):
+        raise dashboard.Problem("Voice Broker stopped right after starting.", "Port taken.", kept="Your settings are unchanged.")
+    monkeypatch.setattr(dashboard, "start", fails)
+    found = save(panel, window=10)
+    assert found["prefs"]["window"] == 10 and found["trouble"]["kept"] == "Your new settings are saved."
+
+
+def test_a_request_that_ran_out_of_time_is_not_waiting(panel):
+    from voice_broker.store import Store
+    Store(panel.root / "broker.db")
+    with closing(sqlite3.connect(panel.root / "broker.db")) as db, db:
+        columns = [row[1] for row in db.execute("PRAGMA table_info(approvals)")]
+        for n, expires in enumerate((time.time() - 1, time.time() + 60)):
+            row = dict(dict.fromkeys(columns, ""), id=str(n), state="pending", created=1, expires=expires, idem_key=str(n))
+            db.execute(f"INSERT INTO approvals({','.join(columns)}) VALUES({','.join('?' * len(columns))})", [row[c] for c in columns])
+    assert [r["state"] for r in dashboard.status(panel.root)["recent"]] == ["pending", "expired"]
+
+
+def test_a_slow_answer_is_not_cut_off_and_a_slow_question_is(monkeypatch):
+    from http.server import BaseHTTPRequestHandler
+    from voice_broker import server as web
+    monkeypatch.setattr(web, "HTTP_DEADLINE_SECONDS", .3)
+
+    class Slow(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path == "/allowed":
+                self.server.allow(self.connection, 5)
+            time.sleep(.8)
+            try:
+                self.send_response(200)
+                self.end_headers()
+            except OSError:
+                pass
+    with web.BoundedHTTPServer(("127.0.0.1", 0), Slow) as listening:
+        threading.Thread(target=listening.serve_forever, daemon=True).start()
+        for path, fine in (("/allowed", True), ("/other", False)):
+            connection = http.client.HTTPConnection("127.0.0.1", listening.server_port, timeout=5)
+            connection.request("GET", path)
+            try:
+                assert connection.getresponse().status == 200 and fine
+            except (OSError, http.client.HTTPException):
+                assert not fine
+            connection.close()
+        listening.shutdown()

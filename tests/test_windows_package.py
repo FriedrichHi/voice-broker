@@ -136,3 +136,10 @@ def test_only_the_installer_counts_as_installed():
     assert not dashboard.installed()
     if os.name != "nt":
         assert dashboard.older() is None
+
+
+def test_quit_keeps_a_stop_of_the_owner(root, broker):
+    broker.clear()
+    ipc.ask_to_stop(root)
+    threading.Timer(.3, broker.set).start()
+    assert leave(root) == desktop.STOPPED and ipc.stopped_by(root) == ""

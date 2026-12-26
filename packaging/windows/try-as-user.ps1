@@ -82,7 +82,7 @@ $before = (Get-FileHash (Join-Path $settings 'desktop.json')).Hash
 
 Start-Process $pythonw -ArgumentList '-I -m voice_broker.desktop serve'
 Assert (Wait-For { Test-Broker }) 'the broker runs and answers'
-& $python -I -c "from voice_broker import autostart as a; a.switch(True)"
+& $python -I -c "from voice_broker import autostart as a, desktop as d; a.switch(True, d.location())"
 Assert ((Entry) -eq "`"$pythonw`" -I -m voice_broker.desktop serve") 'start with Windows can be switched on'
 
 # An assistant that is connected keeps files of the program open.

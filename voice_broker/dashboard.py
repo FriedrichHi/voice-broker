@@ -21,8 +21,8 @@ import webbrowser
 import segno
 
 from voice_broker import autostart, desktop, desktop_ipc as ipc, desktop_policy as policy, workflow
+from voice_broker.desktop import LOG, LOG_BEGINS, STOP_SECONDS
 from voice_broker.notify import _NoRedirect
-from voice_broker.desktop import STOP_SECONDS
 from voice_broker.problems import Problem, UNCHANGED
 from voice_broker.server import BoundedHTTPServer
 
@@ -34,9 +34,10 @@ TTL = 1800
 MAX_SETTINGS_BYTES = 32768
 CODE_SECONDS, CODE_TRIES, CODE_PAUSE = 300, 5, 30
 START_SECONDS = 20          # a slow computer may need a while to load the program
-LOG = "broker.log"          # what the running broker says; written anew at every start
+SLOW_SECONDS = 60           # for an allowed request that stops or starts the broker
 LOG_SHOWN = 20000
 NOT_SAVED = "No code was sent and nothing was saved."
+NOT_SURE = "Nothing was saved. The code may still arrive, but it won't count."
 
 
 def revision(prefs):
@@ -70,8 +71,10 @@ def status(root):
                 sessions=policy.sessions.overview(root / "managed"),
                 keys=read_rows(root / "passkeys.db",
                                "SELECT substr(id,1,8) AS prefix,created FROM passkeys ORDER BY created"),
-                recent=read_rows(root / "broker.db",
-                                 "SELECT target,tier,state,created FROM approvals ORDER BY rowid DESC LIMIT 12"))
+                # One that ran out of time is only marked so when somebody asks for it.
+                recent=read_rows(root / "broker.db", "SELECT target,tier,CASE WHEN state='pending' AND expires<="
+                                 f"{time.time():.3f} THEN 'expired' ELSE state END AS state,created "
+                                 "FROM approvals ORDER BY rowid DESC LIMIT 12"))
 
 
 def usable(path):
@@ -167,7 +170,10 @@ def send_code(address, token, code):
     except (OSError, ValueError) as error:
         if isinstance(error, Problem):
             raise
-        raise no_answer(error) from None
+        found = no_answer(error)
+        if isinstance(getattr(error, "reason", error), TimeoutError):      # it may have gone out all the same
+            found.kept = NOT_SURE
+        raise found from None
 
 
 def check_folder(body, root):
@@ -193,6 +199,7 @@ def check_folder(body, root):
                           field="workspace", kept=UNCHANGED) from None
         raise Problem("This folder can't be used, because it is a link, on a network drive, or belongs to somebody else.",
                       "Choose a normal folder of your own on this computer.", field="workspace", kept=UNCHANGED) from None
+    desktop.check_path(repo)
     return repo
 
 
@@ -205,26 +212,37 @@ def check_agents(body):
     return agents, tools
 
 
+def log_end(root, size):
+    """The last part of the log, without reading more than that."""
+    with (root / LOG).open("rb") as file:
+        file.seek(0, os.SEEK_END)
+        file.seek(max(0, file.tell() - size))
+        return file.read(size).decode("utf-8", errors="replace")
+
+
 def last_words(root):
     """The last line the broker wrote before it stopped."""
     try:
-        lines = [line.strip() for line in (root / LOG).read_text(encoding="utf-8", errors="replace").splitlines()]
+        lines = [line.strip() for line in log_end(root, LOG_SHOWN).splitlines()]
     except OSError:
         return ""
-    return next((line for line in reversed(lines) if line), "")
+    return next((line for line in reversed(lines) if line and not line.startswith(LOG_BEGINS)), "")
 
 
-def start(root):
+def start(root, mark=None):
+    """Start the broker. With `mark` only if the STOP file is still the one of our own pause: a Stop that
+    came in between is the owner's, and it stays."""
     with ipc.owner(root):
         policy.load(root)
+        if mark is not None and ipc.stopped_by(root) != mark:
+            return
         (root / "STOP").unlink(missing_ok=True)
-        with os.fdopen(os.open(root / LOG, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "wb") as log:
-            proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-m", "voice_broker.desktop",
-                                     "--profile", str(root), "serve"], cwd=Path.home(),
-                                    env=policy.sessions.desktop_environment(), stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=log,
-                                    start_new_session=os.name != "nt",
-                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-m", "voice_broker.desktop",
+                                 "--profile", str(root), "serve"], cwd=Path.home(),
+                                env=policy.sessions.desktop_environment(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=os.name != "nt",
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     until = time.monotonic() + START_SECONDS
     while time.monotonic() < until:
         if "windows" in ipc.call(root, {"op": "snapshot"}, timeout=.4):
@@ -235,6 +253,14 @@ def start(root):
         time.sleep(.1)
     raise Problem("Voice Broker is taking longer than usual to start.",
                   "It may still be on its way. Wait a moment, then refresh.", kept="Your settings are unchanged.", action="refresh")
+
+
+def stop(root, mark=""):
+    """Answers only when the broker is really gone."""
+    ipc.ask_to_stop(root, mark)
+    if not ipc.let_go(root, STOP_SECONDS):
+        raise Problem("Voice Broker hasn't stopped yet.", "It is finishing something. Wait a moment, then refresh.",
+                      kept="It takes no new requests.", action="refresh")
 
 
 def size(path):
@@ -339,9 +365,6 @@ class Panel:
         """One step of the setup by itself, so that the page can show what is done and what isn't.
         `prepare` checks everything again: this decides nothing."""
         part = body["part"]
-        if part == "prefs":
-            workflow.validate(body["prefs"])
-            return {}
         self.unpaired()
         if part == "folder":
             check_folder(body, self.root)
@@ -415,38 +438,26 @@ class Panel:
             return dict(changes={k: values[k] for k in workflow.PORTABLE if values[k] != prefs[k]},
                         revision=revision(prefs))
         elif op in ("save", "apply"):
-            with ipc.owner(root):
-                prefs = workflow.load(root)
-                if body["revision"] != revision(prefs):
-                    raise Problem("The settings were changed in another open Voice Broker page.",
-                                  "Load the current ones, then make your change again.",
-                                  kept="Your change was not saved.", action="reload")
-                values = (workflow.preview(body["text"], prefs) if op == "apply"
-                          else workflow.validate(body["prefs"]))
-                self.check_enabled(prefs, values)
-                if op == "apply":
-                    workflow.save_private(root / "previous-workflow.json", workflow.export(prefs))
-                workflow.save_private(root / "workflow.json", values)
+            return self.save(body)
         elif op == "check":
             return self.check(body)
         elif op == "where":
-            return dict(places=places(root), autostart=autostart.state(), port=policy.LISTEN.rpartition(":")[2])
+            return dict(places=places(root), autostart=autostart.state(root), port=policy.LISTEN.rpartition(":")[2])
         elif op == "log":
             try:
-                return dict(text=(root / LOG).read_text(encoding="utf-8", errors="replace")[-LOG_SHOWN:])
+                return dict(text=log_end(root, LOG_SHOWN))
             except FileNotFoundError:
                 return dict(text="")
         elif op == "reveal":
             reveal(root, body["place"])
             return {}
         elif op == "autostart":
-            autostart.switch(body["on"] is True)
-            return dict(autostart=autostart.state())
+            autostart.switch(body["on"] is True, root)
+            return dict(autostart=autostart.state(root))
         elif op == "start":
             start(root)
         elif op == "stop":
-            (root / "STOP").touch()
-            ipc.let_go(root, STOP_SECONDS)           # gone only when it has let go of its lock
+            stop(root)
         elif op == "enrol":
             desktop.run(SimpleNamespace(profile=root, command="enrol"))
         elif op in ("tap", "verify", "close"):
@@ -465,6 +476,52 @@ class Panel:
             raise ValueError("Unknown settings operation.")
         return self.view()
 
+    def wanted(self, body):
+        """The settings as they would be saved, after every check that needs no stopped broker."""
+        prefs = workflow.load(self.root)
+        if body["revision"] != revision(prefs):
+            raise Problem("The settings were changed in another open Voice Broker page.",
+                          "Load the current ones, then make your change again.",
+                          kept="Your change was not saved.", action="reload")
+        values = workflow.preview(body["text"], prefs) if body["op"] == "apply" else workflow.validate(body["prefs"])
+        self.check_enabled(prefs, values)
+        return prefs, values
+
+    def write(self, body):
+        with ipc.owner(self.root):
+            prefs, values = self.wanted(body)
+            if body["op"] == "apply":
+                workflow.save_private(self.root / "previous-workflow.json", workflow.export(prefs))
+            workflow.save_private(self.root / "workflow.json", values)
+
+    def save(self, body):
+        """The broker reads its settings when it starts. If it runs and the owner agreed, it pauses for the change."""
+        root = self.root
+        self.wanted(body)
+        if ipc.let_go(root, 0):
+            self.write(body)
+            return self.view()
+        if body.get("restart") is not True or ipc.stopped_by(root) is not None:
+            raise ipc.Running
+        mark = "pause " + secrets.token_hex(16)
+        trouble = None
+        try:
+            stop(root, mark)
+            self.write(body)
+        except Exception as exc:
+            trouble = explained(exc)
+        try:
+            start(root, mark)
+        except Exception as exc:
+            later = explained(exc)
+            if trouble is None:             # saved, but not running: both have to be said
+                later.kept = "Your new settings are saved."
+                return dict(**self.view(), trouble=later.page())
+            trouble.kept = f"{trouble.kept} Voice Broker is not running now.".strip()
+        if trouble:
+            raise trouble
+        return self.view()
+
     def check_enabled(self, before, after):
         """An agent that is switched on again has to be there."""
         tools = json.loads((self.root / "desktop.json").read_bytes()).get("tools", {})
@@ -473,7 +530,7 @@ class Panel:
             policy.check_tools(tools, added)
 
 
-EXPIRED = Problem("This page locked itself after 30 minutes without a click.",
+EXPIRED = Problem("This page locked itself, because it hadn't loaded or saved anything for 30 minutes.",
                   "Open Voice Broker again from the Start menu, the app menu, or with its icon.",
                   kept="Everything you saved is still there. Voice Broker itself keeps running.")
 
@@ -484,7 +541,7 @@ def explained(exc):
         return exc
     if isinstance(exc, json.JSONDecodeError):
         return Problem("Something Voice Broker needs to read is damaged.",
-                       "Start it again. If that doesn't help, its settings files need a look: the guide says how.", kept="",
+                       "Start it again. If that doesn't help, look at the settings files in its folder. The guide says where it is and how.", kept="",
                        detail="not valid JSON")
     if isinstance(exc, ipc.Running):
         return Problem("Voice Broker is running, so this can't be changed right now.", "Stop it first, then try again.",
@@ -547,6 +604,7 @@ def listener(panel):
                 return self.reply(413, {})
             try:
                 body = json.loads(raw, object_pairs_hook=workflow.unique)
+                self.server.allow(self.connection, SLOW_SECONDS)
                 with panel.lock:
                     if time.monotonic() >= panel.deadline:
                         return self.reply(403, dict(error=str(EXPIRED), problem=EXPIRED.page()))

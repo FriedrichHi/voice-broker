@@ -46,6 +46,20 @@ def let_go(root, seconds):
             time.sleep(.1)
 
 
+def ask_to_stop(root, mark=""):
+    """The broker ends when it sees this file. `mark` tells a short pause of our own from the owner's Stop,
+    which always writes the file anew without one."""
+    (root / "STOP").write_text(mark, encoding="utf-8")
+
+
+def stopped_by(root):
+    """What the STOP file says, or None if there is none."""
+    try:
+        return (root / "STOP").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
 def connect(root):
     return sqlite3.connect(root / "inbox.db", timeout=1, isolation_level=None)
 

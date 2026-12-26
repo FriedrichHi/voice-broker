@@ -1,20 +1,24 @@
 """Per-user desktop broker and stdio client for Windows and macOS."""
 import argparse
+from contextlib import contextmanager
 from functools import partial
 from getpass import getpass
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import threading
+import time
 
 from voice_broker import desktop_ipc as ipc, desktop_policy as policy, workflow
 from voice_broker.audit import Audit
 from voice_broker.core import Broker
 from voice_broker.notify import NtfyNotifier, send_link
 from voice_broker.passkey import Passkeys
+from voice_broker.problems import Problem, UNCHANGED
 from voice_broker.server import BoundedHTTPServer, decide_handler, listener_address, start_escalator
 from voice_broker.store import Store
 
@@ -22,6 +26,9 @@ EMPTY_PROFILE = '{"format":1}\n'
 STOP_SECONDS = 10
 # What `quit` says to the installer, which can only read a number.
 WAS_OFF, STOPPED, WORKING, STUCK = 0, 10, 11, 12
+LOG = "broker.log"          # what the running broker says; written anew at every start
+LOG_BEGINS = "Started "
+MAX_FOLDER = 400
 
 
 def location():
@@ -84,8 +91,7 @@ def configure(root, args, *, token=None, tools=None):
             raise ValueError("Choose a separate Git checkout")
         policy.sessions.configure(root, repo, tools)
         policy.sessions.validate_folder(repo.as_posix(), None)
-        if not repo.as_posix().isprintable() or "|" in repo.as_posix() or len(repo.as_posix()) > 400:
-            raise ValueError("Unsupported repository path")
+        check_path(repo)
         data = {"format": 1, "tools": tools, "workspace": repo.as_posix(),
                 "phone": {"approval": policy.origin(args.approval), "ntfy": policy.origin(args.ntfy),
                           "topic": args.topic}}
@@ -119,6 +125,39 @@ def configure(root, args, *, token=None, tools=None):
             raise
 
 
+def check_path(repo):
+    """A path has to fit into the lines that the phone and the session list show."""
+    path = repo.as_posix()
+    if not path.isprintable() or "|" in path or len(path) > MAX_FOLDER:
+        raise Problem("The path of this folder can't be used.",
+                      f"Choose one with at most {MAX_FOLDER} characters and without the character |.", field="workspace", kept=UNCHANGED)
+
+
+def words(exc):
+    """An error for people without the settings page. Never more than its kind if it isn't one of ours."""
+    if isinstance(exc, Problem):
+        return exc.words()
+    return str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__
+
+
+@contextmanager
+def logged(root):
+    """What the broker says goes into its log, whoever started it: the page, the sign-in or a terminal."""
+    with os.fdopen(os.open(root / LOG, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600),
+                   "w", encoding="utf-8", errors="replace", buffering=1) as log:
+        print(LOG_BEGINS + time.strftime("%Y-%m-%d %H:%M:%S"), file=log)
+        terminal = sys.stderr
+        if terminal is None or not terminal.isatty():
+            sys.stderr = log                    # also what threads say when they fail
+        try:
+            yield log
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(words(exc), file=log)
+            raise
+        finally:
+            sys.stderr = terminal
+
+
 def phone_services(cfg, root):
     notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url)
     keys = Passkeys(root / "passkeys.db", cfg.rp_id, cfg.passkey_url) if cfg.rp_id else None
@@ -126,9 +165,9 @@ def phone_services(cfg, root):
 
 
 def serve(root):
-    with ipc.owner(root):
-        if (root / "STOP").exists():
-            raise ValueError("Profile stopped. Use voice-desktop enable before starting.")
+    with ipc.owner(root), logged(root) as log:
+        if ipc.stopped_by(root) is not None:
+            raise ValueError("Voice Broker was stopped and stays off. Start it on its page, or run voice-desktop enable first.")
         cfg = policy.load(root)
         settings = json.loads((root / "desktop.json").read_bytes())
         if cfg.rp_id:
@@ -149,7 +188,10 @@ def serve(root):
             threading.Thread(target=http.serve_forever, daemon=True).start()
         stop = start_escalator(broker)
         try:
-            print("Voice Broker ready. Press Ctrl+C to stop.", file=sys.stderr, flush=True)
+            ready = "Voice Broker ready. Press Ctrl+C to stop."
+            print(ready, file=log)
+            if sys.stderr is not log:
+                print(ready, file=sys.stderr, flush=True)
             ipc.serve(root, broker, stop)
         finally:
             stop.set()
@@ -217,7 +259,7 @@ def open_app(root):
                 file.write(EMPTY_PROFILE)
         open_panel(root, failed=tell)
     except (OSError, ValueError, RuntimeError) as exc:
-        why = str(exc) if type(exc) in (ValueError, RuntimeError) else f"The profile folder can't be used ({type(exc).__name__})."
+        why = words(exc) if isinstance(exc, Problem) or type(exc) in (ValueError, RuntimeError) else f"The profile folder can't be used ({type(exc).__name__})."
         tell(f"Voice Broker could not open.\n\n{why}\n\nIts settings are in {root}")
         return 1
 
@@ -228,16 +270,18 @@ def leave(root):
     if not root.is_dir():
         return WAS_OFF
     check(root)
-    managed, stop, found = root / "managed", root / "STOP", WAS_OFF
+    managed, found = root / "managed", WAS_OFF
     if policy.sessions.working(managed):
         return WORKING
     if not ipc.let_go(root, 0):
-        before = stop.exists()
-        stop.touch()
-        if not ipc.let_go(root, STOP_SECONDS):
+        mark = "pause " + secrets.token_hex(16)
+        if ipc.stopped_by(root) is None:             # the owner's own Stop stays what it is
+            ipc.ask_to_stop(root, mark)
+        gone = ipc.let_go(root, STOP_SECONDS)
+        if ipc.stopped_by(root) == mark:
+            (root / "STOP").unlink(missing_ok=True)
+        if not gone:
             return STUCK
-        if not before:
-            stop.unlink(missing_ok=True)
         found = STOPPED
         if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
             return WORKING
@@ -281,7 +325,7 @@ def run(args):
     elif cmd == "clients":
         print(client_config(root))
     elif cmd == "stop":
-        (root / "STOP").touch()
+        ipc.ask_to_stop(root)
         print("Stop requested. Running agent turns may continue.")
     elif cmd == "enable":
         with ipc.owner(root):
@@ -341,7 +385,7 @@ def main(argv=None):
         return 0
     except (OSError, ValueError, RuntimeError) as exc:
         # Never put request bodies, tokens, or terminal configuration in diagnostics.
-        print(str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__, file=sys.stderr)
+        print(words(exc), file=sys.stderr)
         return 1
 
 
