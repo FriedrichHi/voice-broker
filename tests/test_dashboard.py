@@ -45,7 +45,7 @@ def test_portable(panel):
     assert after["prefs"] == dict(before, window=120, speech="detailed")
     assert "named window of 10 minutes" in workflow.instructions(after["prefs"])
     assert "do not share" not in run("previous")["text"]
-    with pytest.raises(ValueError, match="another window"):
+    with pytest.raises(ValueError, match="another open"):
         run("apply", text=raw, revision=checked["revision"])
     run("apply", text=run("previous")["text"], revision=after["revision"])
     assert workflow.load(panel.root) == before

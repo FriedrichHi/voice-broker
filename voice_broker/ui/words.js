@@ -121,7 +121,7 @@ const WORDS = {
   note: {
     name: "Something else it should know",
     line: "In your own words, up to 500 characters. Never put a password here.",
-    more: "This text goes to every assistant that connects, and so to the company behind it. It can't change what needs your approval.",
+    more: "This text goes to every assistant that connects, and so to the company that runs it. It can't change what needs your approval.",
   },
   preferred: {
     name: "Agent to use first",

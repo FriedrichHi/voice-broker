@@ -27,7 +27,7 @@ if ! "$python" -I -c 'from voice_broker.desktop import open_app' 2>/dev/null; th
   "$found" -I -m venv "$base" >/dev/null 2>&1 || trouble "Python can't make a private folder for Voice Broker here." \
     "Nothing else was changed. An unfinished folder may be left, and it is used again next time." \
     "On Debian and Ubuntu run: sudo apt install python3-venv
-Then run this again. If that doesn't help, this shows the reason: $found -m venv \"$base\""
+Then run this again. If that doesn't help, this command shows the reason: $found -m venv \"$base\""
   echo "2 of 2  Downloading and installing"
   "$python" -I -m pip install -q --disable-pip-version-check "$src" >"$base/install.log" 2>&1 || trouble "Voice Broker couldn't be installed." \
     "Your settings are in another folder and weren't touched. What is already there is used again next time." \

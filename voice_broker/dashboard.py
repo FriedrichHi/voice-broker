@@ -84,7 +84,7 @@ def state(root):
     prefs = workflow.load(root)
     return dict(**status(root), backup=(root / "previous-workflow.json").is_file(), schema=workflow.FIELDS, presets=workflow.PRESETS,
                 portable=list(workflow.PORTABLE), prefs=prefs, revision=revision(prefs),
-                platform=sys.platform, clients=desktop.client_config(root).split("\n\n"),
+                platform=sys.platform, command=desktop.command(root), clients=desktop.client_config(root).split("\n\n"),
                 available={n: available(n) for n in ("git", "codex", "hermes")},
                 agents=sorted(set(settings.get("tools", {})) - {"git"}),
                 missing=sorted(n for n, path in settings.get("tools", {}).items() if not usable(path)),
@@ -369,17 +369,17 @@ class Panel:
         if op == "pair":
             p = self.pending
             if not p:
-                raise Problem("There is no code waiting any more.", "Request a new code. Codes work for five minutes.",
+                raise Problem("There is no code waiting any more.", "Codes work for five minutes. Choose Start over for a new code. What you entered stays, except the access token.",
                               kept="Nothing was saved.", action="cancel")
             if body.get("revision") != p.revision:
-                raise Problem("This setup was changed or replaced in another window.", "Start over and request a new code.",
+                raise Problem("This setup was changed or replaced in another open Voice Broker page.", "Choose Start over for a new code. What you entered on this page stays, except the access token.",
                               kept="Nothing was saved.", action="cancel")
             p.left -= 1
             if p.left == 0:
                 self.pending = None
             if not secrets.compare_digest(p.code, body["code"]):
                 if not p.left:
-                    raise Problem("That code doesn't match either, and it was the last try.", "Request a new code.",
+                    raise Problem("That code doesn't match either, and it was the last try.", "Choose Start over for a new code. What you entered stays, except the access token.",
                                   kept="Nothing was saved.", action="cancel")
                 raise Problem("That code doesn't match.",
                               f"Use the newest message on your phone. {p.left} {'try' if p.left == 1 else 'tries'} left.",
@@ -402,7 +402,7 @@ class Panel:
             with ipc.owner(root):
                 prefs = workflow.load(root)
                 if body["revision"] != revision(prefs):
-                    raise Problem("The settings were changed in another window.",
+                    raise Problem("The settings were changed in another open Voice Broker page.",
                                   "Load the current ones, then make your change again.",
                                   kept="Your change was not saved.", action="reload")
                 values = (workflow.preview(body["text"], prefs) if op == "apply"
@@ -464,7 +464,7 @@ class Panel:
 
 
 EXPIRED = Problem("This page locked itself after 30 minutes without a click.",
-                  "Open Voice Broker again with its icon, or from the terminal.",
+                  "Open Voice Broker again from the Start menu, the app menu, or with its icon.",
                   kept="Everything you saved is still there. Voice Broker itself keeps running.")
 
 
