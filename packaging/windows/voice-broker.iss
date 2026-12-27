@@ -210,6 +210,10 @@ var
   I: Integer;
 begin
   Result := False;
+#ifdef Stays
+  { Only for the trial: what was moved aside doesn't get its name back. }
+  if (Before <> Part('.new')) and (After = Part('')) then Exit;
+#endif
   for I := 1 to 16 do begin
     Result := RenameFile(Before, After);
     if Result then Exit;
@@ -380,6 +384,9 @@ begin
 #ifdef Blind
   Answer := -1;
 #endif
+#ifdef Stays
+  WasRunning := True;
+#endif
   if (Answer = WORKING) or (Answer = STOPPED_BUT_WORKING) then
     Result := AGENT_WORKS
   else if Answer = STUCK then
@@ -394,7 +401,7 @@ begin
   if Result = '' then Running(True);
 end;
 
-{ It ran before, and somebody may count on it from their phone. True if it answers again, or never ran. }
+{ It ran before, and somebody may count on it from their phone. False if it should answer again and doesn't. }
 function StartAgain: Boolean;
 var
   Code, I: Integer;
@@ -402,6 +409,9 @@ begin
   Result := not WasRunning;
   if Result then Exit;
   WasRunning := False;
+  { Without its folder there is nothing to start and nothing to open. The person has been told that already. }
+  Result := not DirExists(Part(''));
+  if Result then Exit;
   if not Exec(Part('\python\pythonw.exe'), START + '--after-setup serve', ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code) then Exit;
   for I := 1 to 20 do begin
     Sleep(1000);
@@ -527,8 +537,7 @@ begin
   end;
   if (Result = '') and not (Discard(Part('.new')) and Discard(Part('.gone'))) then
     Result := IN_USE;
-  { Without its folder it can't start, and there is nothing to open. }
-  if (Result <> '') and (Result <> NOT_BACK) and not StartAgain then
+  if (Result <> '') and not StartAgain then
     Result := Result + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
 end;
 
@@ -706,7 +715,7 @@ begin
       end;
     end;
     if Trouble <> '' then begin
-      if (Trouble <> NOT_BACK) and not StartAgain then Trouble := Trouble + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
+      if not StartAgain then Trouble := Trouble + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
       SuppressibleMsgBox(Trouble, mbError, MB_OK, IDOK);
       Abort;
     end;

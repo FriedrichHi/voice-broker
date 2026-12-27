@@ -103,6 +103,12 @@ Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $
 # It went off while it was being removed, and somebody wants it again.
 Rename-Item (Join-Path $app 'program') 'program.gone'
 Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $python) -and !(Test-Path "$app\program.gone")) 'a removal that was cut off can be undone by installing'
+# Windows doesn't give the folder its name back after the look whether anything runs. This installer also believes that
+# Voice Broker ran before. There is nothing to open then, so nobody may be told to open it.
+Assert ((Install (Join-Path $Trials 'trial-stays.exe')) -eq 7 -and !(Test-Path (Join-Path $app 'program')) -and (Test-Path "$app\program.old")) 'an update stops when the folder does not get its name back'
+$said = Get-Content (Join-Path $env:TEMP 'setup.log') -Raw
+Assert ($said -like '*did not give the folder of Voice Broker its name back*' -and $said -notlike '*did not start again*') 'and says that, and nothing about opening it'
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $python) -and !(Test-Path "$app\program.old")) 'the next run puts it back'
 # A checker that is itself damaged doesn't get to say that all is well.
 Copy-Item -Recurse (Join-Path $app 'program') (Join-Path $app 'program.old')
 Set-Content (Join-Path $app 'program.old\marked.txt') 'the version from before'
