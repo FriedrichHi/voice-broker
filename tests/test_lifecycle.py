@@ -190,8 +190,12 @@ def worker_of(turn):
 def test_a_killed_worker_is_noticed_and_its_programs_can_still_be_stopped(repo):
     start(repo, late=["plain"], sleep=20)
     start(repo, name="other", say="fine", sleep=3)
-    until((repo / "ready").exists)
-    until(lambda: row()["status"] == "running" and row()["process"])
+    # Both write "ready" into the same folder, so wait for what only the first one does. A worker that is
+    # killed before that may leave nothing running, and then the list rightly doesn't speak of programs.
+    until((repo / "late-plain.started").exists)
+    until(lambda: row()["status"] == "running" and row()["process"] != sessions.CLAIMED)
+    programs = sessions.members(row()["turn"], row()["process"])
+    assert len(programs) >= 2  # the agent and the program it started
     os.kill(worker_of(row()["turn"]), signal.SIGKILL)
     until(lambda: "lost (programs still running, interrupt it)" in call("list"))
     assert {s["name"]: s["status"] for s in sessions.overview(sessions.STATE)}["docs"] == "lost"
@@ -200,8 +204,9 @@ def test_a_killed_worker_is_noticed_and_its_programs_can_still_be_stopped(repo):
     assert "still run" in call("interrupt", "docs")
     # Stopped, but the program that would have caught detached ones is gone, so that is all it says.
     until(lambda: row()["status"] == "stop-unverified")
-    time.sleep(2.2)
-    assert not (repo / "late-plain").exists()
+    # Looked up one by one: whether "late-plain" was written depends on how fast this machine got here.
+    left = sessions.processes()
+    assert [pid for pid, born in programs.items() if pid in left and left[pid][2] == born] == []
     assert "No answer" in call("answer", "docs", "1")
     assert "(no answer, interrupted, stop-unverified)" in call("transcript", "docs", "1")
     until(lambda: row("other")["status"] == "idle")  # the live one next to it was left alone
