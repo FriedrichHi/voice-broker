@@ -260,10 +260,10 @@ function textField(key, label, line, more, extra = "") {
 }
 const example = () => (s.platform === "win32" ? "C:\\Projects\\sample" : "/home/you/projects/sample");
 const flowScreens = {
-  welcome: () =>
-    `<h1 tabindex="-1">Ask in a chat.<br>Approve on your phone.<br>It gets done here.</h1>
-<p class="lead">Voice Broker is the part in the middle. It asks you before a coding session starts on this computer.</p>
-<p>These pages call the chat you ask in “your assistant”. Starting, messaging, ending or interrupting a session needs your yes. What the session then does, it does without asking again.</p>
+  welcome: () => {
+    const [open, more] = info("what needs your yes", "<p>Starting, messaging, ending or interrupting a session needs your yes. What the session then does, it does without asking again.</p>");
+    return `<h1 tabindex="-1">Ask in a chat.<br>Approve on your phone.<br>It gets done here.</h1>
+<p class="lead">Voice Broker is the part in the middle. It asks you before a coding session starts on this computer. ${open}</p>${more}
 <div id="trouble"></div>${picture("on")}
 <section><h2>What you need</h2><p>Four things. The first is looked up for you, the other three you get yourself. If words like server and Git are new to you, do this together with somebody who knows them.</p>
 ${row("A coding agent and Git", `Codex or Hermes on this computer. The ChatGPT app or website alone isn't enough. Git keeps track of changes in your project folder.`, s.available.git && (s.available.codex || s.available.hermes) ? mark("Found", "good") : mark("Not found yet", "bad"))}
@@ -271,7 +271,8 @@ ${row("Your phone with the ntfy app", "ntfy is a free app that shows notificatio
 ${row("An ntfy server with a login", "It passes the messages to your phone and has to keep strangers out. Without one nothing can reach your phone.", away("server"))}
 ${row("A private web address for this computer", "So that your phone, and nobody else, can open the page where you approve. One way is Tailscale, on this computer and on your phone.", away("address"))}
 <p>The server takes the longest if you start from nothing. Phone, folder and agents are only saved once you enter a code from your phone, so you can stop at any point and start again later.</p></section>
-${controls(button("step-choose", "Set it up", "primary"), button("skip", "Look around first"))}`,
+${controls(button("step-choose", "Set it up", "primary"), button("skip", "Look around first"))}`;
+  },
   choose: () => {
     const [open, more] = info("the project folder", "<p>Sessions are started for this folder and may change what is in it. Codex may write only there and in the folders for temporary files, Hermes gets a few file tools for it. Both also keep files of their own elsewhere. Use a copy you could do without, not your only one. Keep passwords and keys out of it. Git makes it possible to see and undo changes.</p>");
     return `<h1 tabindex="-1">Which agent, and in which folder?</h1><p class="lead">Voice Broker starts these programs for you. They use the login you already have.</p><div id="trouble"></div>
@@ -420,7 +421,7 @@ const pages = {
     const [head, sub] = stateLine();
     const connected = s.recent.some((r) => !["desktop.check", "desktop.verify"].includes(r.target));
     const todo = s.phone
-      ? [connected || ["Tell your assistant about Voice Broker", "Copy a few lines into its settings file.", link("agents", "Show me")]].filter(Array.isArray)
+      ? [connected || ["Tell your assistant about Voice Broker", "Your assistant is the chat you ask in, today Codex or Hermes. Copy a few lines into its settings file.", link("agents", "Show me")]].filter(Array.isArray)
       : [["Connect your phone", "Until then your assistant can only ask whether Voice Broker is there.", button("step-welcome", "Set it up", "primary")]];
     return (
       title({ Running: "Voice Broker is running", Stopped: "Voice Broker is stopped", "Not running": "Voice Broker isn't running", Stopping: "Voice Broker is stopping" }[head] || esc(head), esc(sub)) +
@@ -929,7 +930,8 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    const box = e.target.closest(".row, .field, section")?.querySelector(".more:not([hidden])");
+    const own = e.target.closest(".info")?.getAttribute("aria-controls"),
+      box = own ? $(`#${own}:not([hidden])`) : e.target.closest(".row, .field, section")?.querySelector(".more:not([hidden])");
     if (box) $(`[aria-controls="${box.id}"]`).click();
   }
   if (e.key === "Enter" && e.target.id === "code") task(() => act("pair"));

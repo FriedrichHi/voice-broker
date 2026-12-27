@@ -694,14 +694,16 @@ summary {
   font-size: 0.9rem;
 }
 .steps li {
-  padding-bottom: 5px;
-  border-bottom: 3px solid var(--line);
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--soft);
 }
-.steps .past {
-  border-color: var(--accent);
+/* thick for what is done, so that it isn't only the color that says it */
+.steps .past,
+.steps [aria-current] {
+  padding-bottom: 5px;
+  border-bottom: 3px solid var(--accent);
 }
 .steps [aria-current] {
-  border-color: var(--accent);
   color: var(--ink);
   font-weight: 700;
 }
@@ -854,6 +856,7 @@ dialog form {
 }
 @media (max-width: 560px) {
   header {
+    flex-wrap: wrap;
     gap: 8px;
     white-space: nowrap;
   }
@@ -869,7 +872,7 @@ dialog form {
     flex: 1 1 0;
   }
   .steps li[aria-current] {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
   }
   .steps li:not([aria-current]) span {
     position: absolute;
