@@ -173,7 +173,7 @@ def phone_services(cfg, root):
 def serve(root):
     with ipc.owner(root), logged(root) as log, quiet(log):
         off = ipc.Off(root)
-        if off.stop.exists():
+        if off.stopped():
             raise Problem("Voice Broker was stopped and stays off.", "Start it on its page, or run voice-desktop enable first.", kept=UNCHANGED)
         off.pause.unlink(missing_ok=True)       # left over: whoever paused it has let go of the lock
         cfg = policy.load(root)
@@ -308,7 +308,7 @@ def run(args):
         print("Stop requested. Running agent turns may continue.")
     elif cmd == "enable":
         with ipc.owner(root):
-            (root / "STOP").unlink(missing_ok=True)
+            ipc.Off(root).clear()
         print("Ready for the next start.")
     elif cmd == "doctor":
         cfg = policy.load(root)

@@ -534,7 +534,7 @@ def test_the_real_start_leaves_a_stop_alone(panel, monkeypatch):
     dashboard.start(panel.root, resume=True)
     assert not begun and (panel.root / "STOP").exists()
     now = panel.act(dict(op="start", seen=dashboard.status(panel.root)["stop"]))     # ends the old Stop, not the new one
-    assert len(begun) == 1 and now["stopped"] and not now["online"] and not (panel.root / "STOP.lifted").exists()
+    assert len(begun) == 1 and now["stopped"] and not now["online"] and not (panel.root / "STOP.ending").exists()
 
 
 @pytest.mark.parametrize("moment", ["before", "while the settings are read", "while it is lifted"])
@@ -579,7 +579,7 @@ def test_three_stops_in_a_row_and_nobody_can_end_the_last(panel, monkeypatch):
 
     def replacing(old, new):
         if Path(new) == off.stop:
-            os.utime(old, ns=(42, 42))
+            os.utime(old, (42, 42))
         replace(old, new)
 
     def stops():
@@ -587,7 +587,7 @@ def test_three_stops_in_a_row_and_nobody_can_end_the_last(panel, monkeypatch):
         marks.append(off.mark())
 
     def lifting(old, new):
-        if Path(new).name == "STOP.lifted":
+        if Path(new).name == "STOP.ending":
             stops()
             replacing(old, new)
             stops()
@@ -600,9 +600,35 @@ def test_three_stops_in_a_row_and_nobody_can_end_the_last(panel, monkeypatch):
     assert not off.lift(first)
     monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
     last = off.mark()
-    assert len({*marks, last}) == 4 and "" not in marks and all(mark.endswith("-42") for mark in (*marks, last))
+    assert len({*marks, last}) == 4 and "" not in marks and len({mark.partition("-")[2] for mark in (*marks, last)}) == 1
     assert not any(off.lift(old) for old in marks) and off.mark() == last
     assert off.lift(last) and not list(panel.root.glob("STOP*"))
+
+
+def test_a_stop_survives_a_full_disk_and_a_crash(panel, monkeypatch):
+    """The first was on the page, a second one came, and then nothing more can be written."""
+    off, replace = desktop_ipc.Off(panel.root), os.replace
+    off.ask()
+    first, ask = off.mark(), off.ask
+
+    def full():
+        raise OSError("disk full")
+
+    def replacing(old, new):
+        if Path(new) == off.ending:
+            ask()
+            monkeypatch.setattr(off, "ask", full)
+        replace(old, new)
+    monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
+    with pytest.raises(OSError):
+        off.lift(first)
+    monkeypatch.undo()
+    assert not off.stop.exists() and off.exists() and off.mark() not in ("", first)
+    now = dashboard.status(panel.root)
+    assert now["stopped"] and now["stop"] == off.mark()
+    with pytest.raises(dashboard.Problem):
+        desktop.serve(panel.root)
+    assert not off.lift(first) and off.lift(now["stop"]) and not off.exists() and not list(panel.root.glob("STOP*"))
 
 
 def test_a_stop_made_by_hand_counts_too(panel):
