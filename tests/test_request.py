@@ -346,11 +346,12 @@ def test_a_button_in_the_message_is_not_kept_waiting(made, phone, monkeypatch):
     broker, sent, _ = made
     release = threading.Event()
     monkeypatch.setattr(Runner, "run", lambda *a, **k: release.wait(20) and Result(0, "", 0, False))
-    monkeypatch.setattr(core, "OUTCOME_WAIT_SECONDS", .5)
+    monkeypatch.setattr(core, "OUTCOME_WAIT_SECONDS", 15)
     got = ask(broker, "worker.start_codex_session", name="footer", text=TEXT)
     began = time.monotonic()
     assert phone("/decide", id=got["id"], token=token(sent[-1]), decision="approve")[1] == {"ok": True, "state": st.APPROVED}
-    assert time.monotonic() - began < .4
+    assert time.monotonic() - began < 8   # well below the wait, well above a slow machine
+    monkeypatch.setattr(core, "OUTCOME_WAIT_SECONDS", .5)
     assert phone("/decide", id=got["id"], token=token(sent[-1]), decision="approve", page=True)[1]["state"] in (st.APPROVED, st.RUNNING)
     release.set()
 
