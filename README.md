@@ -8,9 +8,23 @@ I wanted to steer my coding sessions by voice, away from the desk. But a voice s
 
 **Status: experimental preview, for one person and their own machines.** It has had automated tests and code reviews, but no independent security audit. Please read [the limits](#limits) before you connect anything you care about.
 
+## Start it with a click
+
+On your own computer, for one person. Download the source ("Code", then "Download ZIP"), unpack it, and open the folder.
+
+| | Do this |
+| --- | --- |
+| **Windows** | Double-click `Voice Broker.cmd`. Windows may warn because the file came from the internet: choose "More info", then "Run anyway". |
+| **macOS** | Double-click `Voice Broker.command`. If macOS blocks it, open System Settings, "Privacy & Security", and choose "Open Anyway" there. Only do this if you downloaded it from this page. |
+| **Linux** | Run `sh desktop/Linux.sh` in that folder. |
+
+You need [Python](https://www.python.org/downloads/): 3.13 or newer on Windows, 3.13 on macOS, 3.12 or newer on Linux. The first start installs into a private folder of your user, adds an icon (Windows asks where, macOS puts it on the desktop, Linux in the app menu) and opens the settings page in your browser. At its top you see whether the broker is running, and start or stop it. From then on, use the icon.
+
+No administrator rights, and nothing starts by itself when you sign in. Out of the box it can only report its own status. [The desktop guide](docs/desktop.md) says how to connect your assistant and your phone.
+
 ## Try it in a minute
 
-You need Python 3.12 or newer (3.13 on Windows and macOS). No installation, no keys, no phone.
+A demo in the terminal, without installing anything, without keys and without a phone. You need Python 3.12 or newer (3.13 on Windows and macOS).
 
 ```sh
 git clone https://github.com/FriedrichHi/voice-broker
@@ -82,6 +96,7 @@ Then choose one:
 | --- | --- | --- | --- |
 | Automated tests | pass | passed on 19 December 2026 for an earlier version, not repeated since | never run |
 | Installer | not needed | tried on one machine on the same day | only its syntax was checked |
+| Start with a click | tried in a clean Debian container, without a desktop | not yet on a real Windows | only its syntax was checked |
 | Real phone with this package | not yet | not yet | not yet |
 | Real Codex or Hermes turn with this package | not yet | not yet | not yet |
 | Stopping a session | confirmed: every program it started is gone. Not after a crash of the supervising process, then it says so | attempted, reported as `stop-unverified` | attempted, reported as `stop-unverified` |

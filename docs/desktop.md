@@ -8,6 +8,14 @@ This is an experimental preview for one trusted person. The Windows installer wa
 
 After installation, you can follow the [guided browser setup](setup-ui.md) or use the manual commands below. For guided pairing, open settings in place of the first start command. Stop a running broker before saving any changes.
 
+## The short way
+
+Double-click `Voice Broker.cmd` (Windows) or `Voice Broker.command` (macOS) in the unpacked folder, or run `sh desktop/Linux.sh` there. It does step 1 below if that wasn't done, adds an icon and opens the settings page. Choose **Start broker** there. You find the blocks for your assistant's configuration under **Agents**; step 2 calls them the `clients` output. Then keep going from [step 2](#2-verify-a-read-before-enabling-agents), and run the `doctor` command there to see **Live catalogue OK**.
+
+- `Voice Broker.cmd` runs `desktop/Windows.ps1 open` with the script policy bypassed for that one run. Your policy setting stays as it is, and one set by your organization still wins. If you would rather not, use the commands below.
+- On Windows it asks with tick boxes where you want an icon. If one is there already, it doesn't ask and leaves it alone. To remove Voice Broker, remove the icons too: `.\desktop\Windows.ps1 remove-icons`, or delete the icon on macOS.
+- A newer version is not installed over one that works. Stop the broker, close the apps that use it, and wait until the settings page has expired (30 minutes after its last use) or sign out and in again, because Windows keeps files in use. Then delete the runtime folder (VoiceBrokerRuntime, on Linux `~/.local/share/voice-broker-runtime`) and start with a click again. Your settings are in another folder and stay. Only a version from before there was an icon is brought up to date by the click.
+
 ## 1. Install in your user account
 
 Extract the complete archive to a local folder. Open a terminal there. The installer uses a private virtual environment and downloads Python packages. Review the script first. It refuses to overwrite an existing runtime. Install [CPython 3.13 or newer](https://www.python.org/downloads/) with pip and venv. Keep normal script policy and run without administrator rights.

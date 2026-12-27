@@ -12,6 +12,22 @@ window.previewCall = async (op, b) => {
       approval: b.approval,
       programs: { git: "/usr/bin/git" },
     });
+  if (op === "check" || op === "reveal") return {};
+  if (op === "log") return { text: "Voice Broker ready. Press Ctrl+C to stop.\n" };
+  if (op === "autostart") return { autostart: (d.autostart = b.on ? "on" : "off") };
+  if (op === "where")
+    return {
+      autostart: d.autostart || "off",
+      port: "8790",
+      places: [
+        ["settings", "VoiceBroker", null],
+        ["requests", "VoiceBroker/broker.db", 45056],
+        ["audit", "VoiceBroker/audit.jsonl", 8192],
+        ["sessions", "VoiceBroker/managed", null],
+        ["log", "VoiceBroker/broker.log", 60],
+        ["program", "VoiceBrokerRuntime", null],
+      ].map(([id, path, size]) => ({ id, path: "/home/you/" + path, there: true, size })),
+    };
   if (op === "state") d.topic = "voice-" + Math.random().toString(36).slice(2);
   if (op === "save") {
     d.prefs = { ...b.prefs };
@@ -24,8 +40,13 @@ window.previewCall = async (op, b) => {
     };
   if (op === "previous") return { text: d.previous };
   if (op === "preview" || op === "apply") {
-    const doc = JSON.parse(b.text),
-      p = doc?.preferences;
+    let doc;
+    try {
+      doc = JSON.parse(b.text);
+    } catch {
+      doc = null;
+    }
+    const p = doc?.preferences;
     if (
       !p ||
       Object.keys(doc).length !== 2 ||
@@ -33,7 +54,7 @@ window.previewCall = async (op, b) => {
       Object.keys(p).length !== d.portable.length ||
       !d.portable.every((k) => d.schema[k].includes(p[k]))
     )
-      throw Error("Use a complete Voice Broker v1 profile.");
+      throw Object.assign(Error(), { problem: { what: "This isn't a complete Voice Broker settings file.", do: "Choose the file that Voice Broker saved.", kept: "Nothing was changed.", field: "file" } });
     const changes = Object.fromEntries(d.portable.filter((k) => p[k] !== d.prefs[k]).map((k) => [k, p[k]]));
     if (op === "preview") return { changes, revision: d.revision };
     d.previous = JSON.stringify(await window.previewCall("export", {}));
@@ -43,8 +64,8 @@ window.previewCall = async (op, b) => {
   }
   if (op === "qr") return { url: "Sample only · https://notify.example.org/voice-sample", image: d.sample };
   if (op === "pair") {
-    if (b.code !== "123456") throw Error("Enter 123456 for this preview.");
-    if (!d.pending || b.revision !== d.pending.revision) throw Error("Start over and request a new code.");
+    if (b.code !== "123456") throw Object.assign(Error(), { problem: { what: "That code doesn't match.", do: "In this preview it is 123456.", kept: "Nothing was saved.", field: "code" } });
+    if (!d.pending || b.revision !== d.pending.revision) throw Object.assign(Error(), { problem: { what: "There is no code waiting any more.", do: "Choose Start over for a new code. What you entered stays, except the access token.", kept: "Nothing was saved.", action: "cancel" } });
     const { ntfy, topic, approval, agents, workspace } = d.pending;
     d.phone = { ntfy, topic, approval };
     d.agents = agents;
@@ -63,6 +84,7 @@ window.previewCall = async (op, b) => {
   if (op === "start" || op === "stop") {
     d.online = op === "start";
     d.stopped = !d.online;
+    d.since = d.online ? Date.now() / 1000 : null;
   }
   return structuredClone(d);
 };

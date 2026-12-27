@@ -269,5 +269,5 @@ def test_the_desktop_texts_say_that_a_tap_is_enough():
     from voice_broker import desktop_policy
     table = desktop_policy.actions({"codex", "hermes"}, "/x")
     assert [name for name, action in table.items() if action["tier"] == "C"] == ["desktop.verify"]
-    page = (BASE / "voice_broker/ui/app.js").read_text(encoding="utf-8")
+    page = "".join((BASE / "voice_broker/ui" / name).read_text(encoding="utf-8") for name in ("words.js", "app.js"))
     assert "no real action needs your passkey" in page and "sensitive actions" not in page

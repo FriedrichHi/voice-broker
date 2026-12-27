@@ -1,21 +1,34 @@
 """Per-user desktop broker and stdio client for Windows and macOS."""
 import argparse
+from contextlib import contextmanager
 from functools import partial
 from getpass import getpass
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import threading
+import time
 
 from voice_broker import desktop_ipc as ipc, desktop_policy as policy, workflow
 from voice_broker.audit import Audit
 from voice_broker.core import Broker
 from voice_broker.notify import NtfyNotifier, send_link
 from voice_broker.passkey import Passkeys
+from voice_broker.problems import Problem, Said, UNCHANGED
 from voice_broker.server import BoundedHTTPServer, decide_handler, listener_address, start_escalator
 from voice_broker.store import Store
+
+EMPTY_PROFILE = '{"format":1}\n'
+STOP_SECONDS = 10
+# What `quit` says to the installer, which can only read a number.
+WAS_OFF, STOPPED, WORKING, STUCK, STOPPED_BUT_WORKING = 0, 10, 11, 12, 13
+SETUP_MUTEX, SYNCHRONIZE = "VoiceBrokerSetup-71B5396C", 0x100000
+LOG = "broker.log"          # what the running broker says; written anew at every start
+LOG_BEGINS = "Started "
+MAX_FOLDER = 400
 
 
 def location():
@@ -29,56 +42,56 @@ def location():
 def check(root):
     if (not root.is_absolute() or root.resolve(strict=True) != root or root.is_symlink()
             or root.is_junction() or not root.is_dir()):
-        raise ValueError("Choose a local profile directory without links")
+        raise Said("Choose a local profile directory without links")
     if os.name == "nt":
         if sys.version_info < (3, 13) or len(root.drive) != 2:
-            raise ValueError("Use Python 3.13 or newer with a local Windows user profile")
+            raise Said("Use Python 3.13 or newer with a local Windows user profile")
     elif root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
-        raise ValueError("The profile must be private to this user")
+        raise Said("The profile must be private to this user")
     for item in root.iterdir():
         try:
             linked = item.is_symlink() or item.is_junction() or (item.is_file() and item.stat().st_nlink != 1)
         except FileNotFoundError:  # SQLite journals may disappear during a concurrent read.
             continue
         if linked:
-            raise ValueError("Linked profile files are not allowed")
+            raise Said("Linked profile files are not allowed")
 
 
 def initialize(root):
     if os.name == "nt" and sys.version_info < (3, 13):
-        raise ValueError("Windows requires Python 3.13 or newer")
+        raise Said("Windows requires Python 3.13 or newer")
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     check(root)
-    (root / "desktop.json").write_text('{"format":1}\n', encoding="utf-8")
+    with (root / "desktop.json").open("x", encoding="utf-8") as file:
+        file.write(EMPTY_PROFILE)
 
 
 def require_standard_user():
     if os.name == "nt":
         import ctypes
         if ctypes.windll.shell32.IsUserAnAdmin():
-            raise ValueError("Use a non-elevated terminal")
+            raise Said("Use a non-elevated terminal")
     elif os.geteuid() == 0:
-        raise ValueError("Run as a non-root desktop user")
+        raise Said("Run as a non-root desktop user")
 
 
 def configure(root, args, *, token=None, tools=None):
     """`tools` are the programs the owner confirmed. Without them they are looked up now."""
     require_standard_user()
-    with ipc.owner(root):
+    with changing(root):
         if json.loads((root / "desktop.json").read_bytes()) != {"format": 1}:
-            raise ValueError("Already configured. Refusing to replace an active profile.")
+            raise Said("Already configured. Refusing to replace an active profile.")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.topic):
-            raise ValueError("Invalid ntfy topic")
+            raise Said("Invalid ntfy topic")
         if tools is None:
             tools = {name: policy.discover(name) for name in sorted(set(args.agent) | {"git"})}
         policy.check_tools(tools)
         repo = args.workspace.absolute()
         if repo == root or repo in root.parents or root in repo.parents:
-            raise ValueError("Choose a separate Git checkout")
+            raise Said("Choose a separate Git checkout")
         policy.sessions.configure(root, repo, tools)
         policy.sessions.validate_folder(repo.as_posix(), None)
-        if not repo.as_posix().isprintable() or "|" in repo.as_posix() or len(repo.as_posix()) > 400:
-            raise ValueError("Unsupported repository path")
+        check_path(repo)
         data = {"format": 1, "tools": tools, "workspace": repo.as_posix(),
                 "phone": {"approval": policy.origin(args.approval), "ntfy": policy.origin(args.ntfy),
                           "topic": args.topic}}
@@ -87,15 +100,15 @@ def configure(root, args, *, token=None, tools=None):
                         and Path(p).is_dir() and not Path(p).resolve().is_relative_to(repo)]
         if token is None:
             if not sys.stdin.isatty():
-                raise ValueError("Configure from an interactive terminal")
+                raise Said("Configure from an interactive terminal")
             token = getpass("Private ntfy publish token (input hidden): ").strip()
         if not token or not token.isascii() or not token.isprintable():
-            raise ValueError("Invalid publisher token")
+            raise Said("Invalid publisher token")
         settings = root / "desktop.json"
         pending = root / "profile.new"
         secret = root / "ntfy-token"
         if pending.exists() or secret.exists():
-            raise ValueError("Incomplete setup. Inspect profile.new and ntfy-token before retrying.")
+            raise Said("Incomplete setup. Inspect profile.new and ntfy-token before retrying.")
         created = []
         try:
             with pending.open("x", encoding="utf-8") as file:
@@ -112,6 +125,49 @@ def configure(root, args, *, token=None, tools=None):
             raise
 
 
+def check_path(repo):
+    """A path has to fit into the lines that the phone and the session list show."""
+    path = repo.as_posix()
+    if not path.isprintable() or "|" in path or len(path) > MAX_FOLDER:
+        raise Problem("The path of this folder can't be used.",
+                      f"Choose one with at most {MAX_FOLDER} characters and without the character |.", field="workspace", kept=UNCHANGED)
+
+
+def words(exc):
+    """An error for people without the settings page. Never more than its kind if it isn't one of ours."""
+    return exc.words() if isinstance(exc, Problem) else str(exc) if isinstance(exc, Said) else type(exc).__name__
+
+
+@contextmanager
+def logged(root):
+    """A new log for a new start, whoever asked for it. Only chosen sentences go in, never a traceback or
+    what a library says: those could hold addresses, paths or a task."""
+    with os.fdopen(os.open(root / LOG, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600),
+                   "w", encoding="utf-8", errors="replace", buffering=1) as log:
+        print(LOG_BEGINS + time.strftime("%Y-%m-%d %H:%M:%S"), file=log)
+        try:
+            yield log
+        except Exception as exc:
+            print(words(exc), file=log)
+            raise
+
+
+@contextmanager
+def quiet(log):
+    """Without a terminal nobody reads what Python prints about a failed thread. The log says that it happened."""
+    before, hook = sys.stderr, threading.excepthook
+    if before is not None and before.isatty():
+        yield
+        return
+    with open(os.devnull, "w", encoding="utf-8") as nowhere:
+        sys.stderr = nowhere
+        threading.excepthook = lambda failed: print(f"A part of Voice Broker failed: {failed.exc_type.__name__}", file=log)
+        try:
+            yield
+        finally:
+            sys.stderr, threading.excepthook = before, hook
+
+
 def phone_services(cfg, root):
     notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url)
     keys = Passkeys(root / "passkeys.db", cfg.rp_id, cfg.passkey_url) if cfg.rp_id else None
@@ -119,9 +175,12 @@ def phone_services(cfg, root):
 
 
 def serve(root):
-    with ipc.owner(root):
-        if (root / "STOP").exists():
-            raise ValueError("Profile stopped. Use voice-desktop enable before starting.")
+    with ipc.owner(root), logged(root) as log, quiet(log):
+        off = ipc.Off(root)
+        if off.stopped():
+            raise Problem("Voice Broker was stopped and stays off.", "Start it on its page, or run voice-desktop enable first.", kept=UNCHANGED)
+        ipc.whose(root, sys.prefix)
+        off.pause.unlink(missing_ok=True)       # left over: whoever paused it has let go of the lock
         cfg = policy.load(root)
         settings = json.loads((root / "desktop.json").read_bytes())
         if cfg.rp_id:
@@ -130,24 +189,35 @@ def serve(root):
             os.environ["PATH"] = os.pathsep.join(settings["path"])
         notifier, keys = phone_services(cfg, root)
         broker = Broker(lambda: cfg, Store(root / "broker.db"), policy.DesktopRunner(),
-                        notifier, Audit(root / "audit.jsonl"), root / "STOP", passkeys=keys,
+                        notifier, Audit(root / "audit.jsonl"), off, passkeys=keys,
                         retention_seconds=workflow.load(root)["retention"] * 86400)
         http = None
         if keys is not None:
             try:
                 http = BoundedHTTPServer(listener_address(cfg.listen), decide_handler(broker))
             except OSError as exc:
-                raise RuntimeError("Cannot listen on 127.0.0.1 port 8790. Check for another broker.") from exc
+                raise Problem("Something else on this computer uses the place where Voice Broker listens (port 8790), usually a second Voice Broker.",
+                              "Close it, then start again.", kept="") from exc
             threading.Thread(target=http.serve_forever, daemon=True).start()
         stop = start_escalator(broker)
         try:
-            print("Voice Broker ready. Press Ctrl+C to stop.", file=sys.stderr, flush=True)
+            ready = "Voice Broker ready. Press Ctrl+C to stop."
+            print(ready, file=log)
+            print(ready, file=sys.stderr, flush=True)
             ipc.serve(root, broker, stop)
         finally:
             stop.set()
             if http:
                 http.shutdown()
                 http.server_close()
+
+
+def command(root):
+    """How to call this installation from a terminal, for the things that have no button."""
+    call = f'"{Path(sys.executable).absolute()}" -I -m voice_broker.desktop'
+    if os.name == "nt":
+        call = "& " + call          # PowerShell takes a quoted path for a text otherwise
+    return call if root == location() else f'{call} --profile "{root}"'
 
 
 def client_config(root):
@@ -159,8 +229,123 @@ def client_config(root):
             f'    args: {json.dumps(args, ensure_ascii=False)}\n    trust: untrusted')
 
 
+def tell(text):
+    """A window for people who started this with a click and have no terminal to read."""
+    print(text, file=sys.stderr)
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "Voice Broker", 0x40)
+        return
+    if sys.platform == "darwin":
+        ways = [["osascript", "-e", "on run argv", "-e",
+                 'display dialog (item 1 of argv) with title "Voice Broker" buttons {"OK"} default button 1',
+                 "-e", "end run", text]]
+    else:
+        ways = [["zenity", "--info", "--no-markup", "--title=Voice Broker", "--text=" + text],
+                ["kdialog", "--title", "Voice Broker", "--msgbox", text],
+                ["notify-send", "--", "Voice Broker", text]]
+    for command in ways:
+        try:
+            if not subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode:
+                return
+        except OSError:
+            continue
+
+
+def open_app(root):
+    """What the icon does: make the profile if there is none, then open the settings page."""
+    from voice_broker.dashboard import open_panel
+    try:
+        require_standard_user()
+        if not root.exists():
+            initialize(root)
+        check(root)
+        settings = root / "desktop.json"
+        if not settings.is_file() or not settings.stat().st_size:
+            # The very first start was cut off. Go on only if there is nothing yet that could be lost.
+            if any(root.iterdir()):
+                raise Said("Its settings file desktop.json is missing or empty. Move the folder below to another "
+                                 "place, then start again. You then set up your phone anew.")
+            with settings.open("x", encoding="utf-8") as file:   # never over settings that came back meanwhile
+                file.write(EMPTY_PROFILE)
+        open_panel(root, failed=tell)
+    except (OSError, ValueError, RuntimeError) as exc:
+        why = words(exc) if isinstance(exc, Said) else f"The profile folder can't be used ({type(exc).__name__})."
+        tell(f"Voice Broker could not open.\n\n{why}\n\nIts settings are in {root}")
+        return 1
+
+
+def leave(root):
+    """Stop the broker so that its files can be replaced or removed, but never under an agent's hands.
+    Unlike after `stop`, it can be started again without `enable`."""
+    if not root.is_dir():
+        return WAS_OFF
+    check(root)
+    managed, found = root / "managed", WAS_OFF
+    if policy.sessions.working(managed):
+        return WORKING
+    if not ipc.let_go(root, 0):
+        broker = ipc.whose(root)
+        if broker and broker != sys.prefix:
+            return WAS_OFF                  # it belongs to another installation, and none of our files are in use
+        pause = ipc.Off(root).pause         # the owner's own Stop stays what it is
+        if broker:
+            pause.touch()
+        if not ipc.let_go(root, STOP_SECONDS):
+            return STUCK                    # the pause stays: it ends when it can, and the next start clears it
+        found = STOPPED if broker and not ipc.Off(root).stopped() else WAS_OFF
+        try:
+            pause.unlink(missing_ok=True)
+        except OSError:
+            pass                            # the next start clears it
+        if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
+            return STOPPED_BUT_WORKING
+    try:
+        for link in root.iterdir():                  # the way into a settings page that ends as well
+            if re.fullmatch(r"open-[0-9a-f]{12}\.html", link.name):
+                link.unlink(missing_ok=True)
+    except OSError:
+        pass                                         # it leads nowhere then, and what was found out counts
+    return found
+
+
+@contextmanager
+def changing(root):
+    """The lock for whoever writes settings. The installer may end a settings page, but only when no one holds this,
+    and from the moment it is there nothing new begins."""
+    with ipc.owner(root):
+        if in_setup():
+            raise Problem("Voice Broker is being installed, updated or removed right now.", "Wait until that is done, then open it again.", kept=UNCHANGED)
+        yield
+
+
+def in_setup():
+    """Whether Windows' installer or remover is at work. It must not find a program that has just begun."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenMutexW.restype = wintypes.HANDLE
+    kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenMutexW(SYNCHRONIZE, False, SETUP_MUTEX)
+    if handle:
+        kernel.CloseHandle(handle)
+    return bool(handle)
+
+
 def run(args):
     root, cmd = args.profile, args.command
+    if cmd == "quit":
+        return leave(root)
+    if cmd == "open":
+        return open_app(root)
+    if cmd == "icon":
+        from voice_broker import icon
+        args.file.write_bytes(icon.ico() if args.file.suffix == ".ico" else icon.png(256))
+        return None
     if cmd == "init":
         initialize(root)
         print(f"Private local profile created at {root}")
@@ -186,11 +371,11 @@ def run(args):
     elif cmd == "clients":
         print(client_config(root))
     elif cmd == "stop":
-        (root / "STOP").touch()
+        ipc.Off(root).ask()
         print("Stop requested. Running agent turns may continue.")
     elif cmd == "enable":
         with ipc.owner(root):
-            (root / "STOP").unlink(missing_ok=True)
+            ipc.Off(root).clear()
         print("Ready for the next start.")
     elif cmd == "doctor":
         cfg = policy.load(root)
@@ -199,15 +384,15 @@ def run(args):
         print("Actions:", len(cfg.actions))
         result = ipc.call(root, {"op": "catalogue"}, timeout=2)
         if not result.get("actions"):
-            raise ValueError("Broker offline or busy. Check STOP and voice-desktop serve.")
+            raise Said("Broker offline or busy. Check STOP and voice-desktop serve.")
         if {a["name"] for a in result["actions"]} != set(cfg.actions):
-            raise ValueError("Restart the broker to pick up the current profile")
+            raise Said("Restart the broker to pick up the current profile")
         print("Live catalogue OK")
     elif cmd in ("devices", "remove"):
         from voice_broker import enrol
         cfg = policy.load(root)
         if not cfg.rp_id:
-            raise ValueError("Configure the phone first")
+            raise Said("Configure the phone first")
         notifier, keys = phone_services(cfg, root)
         if cmd == "devices":
             return enrol.show(keys)
@@ -217,7 +402,7 @@ def run(args):
         require_standard_user()
         cfg = policy.load(root)
         if not cfg.rp_id or not ipc.call(root, {"op": "catalogue"}, timeout=2).get("actions"):
-            raise ValueError("Configure the phone and start the broker first")
+            raise Said("Configure the phone and start the broker first")
         notifier, keys = phone_services(cfg, root)
         token = keys.new_enrolment()
         send_link(notifier, "Add your passkey", "Open once on your phone within 15 minutes.",
@@ -226,26 +411,36 @@ def run(args):
         print("Check the private phone notification.")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=location())
+    parser.add_argument("--after-setup", action="store_true", help=argparse.SUPPRESS)      # the installer's own calls
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("init", "serve", "mcp", "clients", "doctor", "stop", "enable", "enrol", "devices"):
+    for name in ("open", "init", "serve", "mcp", "clients", "doctor", "stop", "enable", "quit", "enrol", "devices"):
         sub.add_parser(name)
     sub.add_parser("settings").add_argument("--no-browser", action="store_true")
     sub.add_parser("remove").add_argument("id")
+    sub.add_parser("icon").add_argument("file", type=Path)
     setup = sub.add_parser("configure")
     setup.add_argument("--workspace", type=Path, required=True)
     setup.add_argument("--agent", action="append", choices=("codex", "hermes"), required=True)
     for name in ("approval", "ntfy", "topic"):
         setup.add_argument("--" + name, required=True)
+    args = parser.parse_args(argv)
+    if args.command != "quit" and not args.after_setup and in_setup():
+        text = "Voice Broker is being installed, updated or removed right now. Try again when that is done."
+        if args.command == "open":
+            tell(text)
+        else:
+            print(text, file=sys.stderr)
+        return 1
     try:
-        return run(parser.parse_args())
+        return run(args)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, RuntimeError) as exc:
         # Never put request bodies, tokens, or terminal configuration in diagnostics.
-        print(str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__, file=sys.stderr)
+        print(words(exc), file=sys.stderr)
         return 1
 
 
