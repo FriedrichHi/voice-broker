@@ -536,7 +536,7 @@ const pages = {
           : row("Nothing yet", "No phone is connected.")) +
           (s.phone ? row("Through your private address", "Your phone opens the full request there and sends back your decision. Whoever runs that address, or a program in front of it, can see both. Use your own and switch off its request log.") : "") +
           row("To your assistant", "When it connects: your wishes under How it talks to you, with your own words. Without asking you: the list of actions, the path of your project folder, requests with their text, state and results, also those that wait or were refused, and the names, questions and answers of sessions. It may pass all of this on to the company that runs it, for example OpenAI or Anthropic.") +
-          row("From Codex and Hermes", "Your tasks, the files they read and the results go to the company that runs the model. Codex also reports its use to OpenAI unless that is switched off."),
+          row("From Codex and Hermes", "Your tasks, the files they read and the results go to the company that runs the model."),
       ) +
       section(
         "Is kept here",
