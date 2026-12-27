@@ -193,19 +193,8 @@ const DAY = { day: "numeric", month: "short", year: "numeric" };
 const fileSize = (n) => (n === null ? "" : n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1024 / 1024).toFixed(1) + " MB");
 const dirty = () => s && Object.keys(draft).some((k) => draft[k] !== s.prefs[k]);
 
-// The bridge shows the real state: its deck is only closed while requests can cross.
-function bridge() {
-  const on = s.online && !s.busy && !lost,
-    unsure = s.busy || lost;
-  const label = unsure ? "The bridge is drawn open, because this page can't tell right now whether Voice Broker answers." : on ? "What you ask in a chat gets through once you approve it on your phone. Then a session runs on this computer." : "The bridge is open: no request gets through Voice Broker.";
-  return `<svg class="bridge ${on ? "on" : ""}" viewBox="20 18 600 150" role="img" aria-label="${label}">
-<path class="cable" d="M34 112Q140 112 190 38Q320 128 450 38Q500 112 606 112"/>
-<path class="rope" d="M95 102V112M140 82V112M230 78V112M275 96V112M320 102V112M365 96V112M410 78V112M500 82V112M545 102V112"/>
-<path class="deck" d="${on ? "M20 118H620V126H20Z" : "M20 118H268L262 126H20ZM372 118H620V126H378Z"}"/>
-${on ? "" : '<path class="leaf" d="M264 119L306 84M376 119L334 84"/>'}
-<path class="tower" d="M184 28h12v114h-12zM444 28h12v114h-12z"/>
-<text x="20" y="160">You ask in a chat</text><text x="320" y="160" text-anchor="middle">You approve on your phone</text><text x="620" y="160" text-anchor="end">A session runs here</text></svg>`;
-}
+// On the overview the picture shows how things are. Off is also what this page shows when it can't tell.
+const way = () => picture(!s.online || s.busy || lost ? "off" : s.recent.some((r) => r.state === "pending") ? "waits" : "on");
 
 // -- settings ------------------------------------------------------------------------------------
 const same = (k, v) => v === firstChoice(k);
@@ -273,10 +262,10 @@ function textField(key, label, line, more, extra = "") {
 const example = () => (s.platform === "win32" ? "C:\\Projects\\sample" : "/home/you/projects/sample");
 const flowScreens = {
   welcome: () =>
-    `<h1 tabindex="-1">Ask in a chat. Approve on your phone. It gets done here.</h1>
-<p class="lead">You ask in a chat you already use, today that can be Codex or Hermes. You approve on your phone. Then it runs as a coding session on this computer.</p>
-<p>These pages call that chat “your assistant”. Starting, messaging, ending or interrupting a session needs your yes. What the session then does, it does without asking again.</p>
-<div id="trouble"></div>${bridge()}
+    `<h1 tabindex="-1">Ask in a chat.<br>Approve on your phone.<br>It gets done here.</h1>
+<p class="lead">Voice Broker is the part in the middle. It asks you before a coding session starts on this computer.</p>
+<p>These pages call the chat you ask in “your assistant”. Starting, messaging, ending or interrupting a session needs your yes. What the session then does, it does without asking again.</p>
+<div id="trouble"></div>${picture("on")}
 <section><h2>What you need</h2><p>Four things. The first is looked up for you, the other three you get yourself. If words like server and Git are new to you, do this together with somebody who knows them.</p>
 ${row("A coding agent and Git", `Codex or Hermes on this computer. The ChatGPT app or website alone isn't enough. Git keeps track of changes in your project folder.`, s.available.git && (s.available.codex || s.available.hermes) ? mark("Found", "good") : mark("Not found yet", "bad"))}
 ${row("Your phone with the ntfy app", "ntfy is a free app that shows notifications from a server you choose.", away("phone"))}
@@ -334,7 +323,7 @@ ${busy ? (checks.at(-1)?.state === "running" ? "<p>The code is on its way.</p>" 
 ${progress()}${controls(button("cancel", "Start over"), button("pair", "Save and start", "primary"))}`
       : flowScreens.summary(),
   finish: () =>
-    `<h1 tabindex="-1">${s.online ? "Set up, and running" : "Your setup is saved"}</h1><p class="lead">${s.online ? "The code reached your phone, and Voice Broker is running. Send a test below to see whether your phone also reaches this computer. It works while this computer is switched on, awake and online." : "The code reached your phone. Voice Broker isn't running yet."}</p><div id="trouble"></div>${bridge()}
+    `<h1 tabindex="-1">${s.online ? "Set up, and running" : "Your setup is saved"}</h1><p class="lead">${s.online ? "The code reached your phone, and Voice Broker is running. Send a test below to see whether your phone also reaches this computer. It works while this computer is switched on, awake and online." : "The code reached your phone. Voice Broker isn't running yet."}</p><div id="trouble"></div>${way()}
 ${s.online ? "" : controls(button("start", "Start Voice Broker", "primary"))}
 <section><h2>One more step: tell your assistant</h2><p>Your assistant is the chat you ask in. It has to know that Voice Broker is there. Copy the text for the program you use into its settings file, then restart that program.</p>${clients()}</section>
 <section><h2>Try it</h2>${row("Send a test request to your phone", "It does nothing, whether you approve it or not.", button("tap", "Send a test", "", !s.online))}${autostartRow()}</section>
@@ -423,7 +412,7 @@ const pages = {
       : [["Connect your phone", "Until then your assistant can only ask whether Voice Broker is there.", button("step-welcome", "Set it up", "primary")]];
     return (
       title({ Running: "Voice Broker is running", Stopped: "Voice Broker is stopped", "Not running": "Voice Broker isn't running", Stopping: "Voice Broker is stopping" }[head] || esc(head), esc(sub)) +
-      bridge() +
+      way() +
       controls(
         s.online ? button("stop", "Stop Voice Broker", "danger") : button("start", s.stopped ? "Start again" : "Start Voice Broker", "primary", s.stopping),
         button("refresh", "Refresh"),

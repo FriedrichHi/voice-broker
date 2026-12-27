@@ -30,6 +30,7 @@ from voice_broker.server import BoundedHTTPServer
 UI = Path(__file__).parent / "ui"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript"), "/words.js": ("words.js", "text/javascript"),
+          "/picture.js": ("picture.js", "text/javascript"),
           "/ntfy.yaml": ("ntfy.yaml", "text/plain")}
 TTL = 1800
 MAX_SETTINGS_BYTES = 32768
