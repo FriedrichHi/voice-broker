@@ -23,6 +23,7 @@ from voice_broker.store import Store
 
 EMPTY_PROFILE = '{"format":1}\n'
 STOP_SECONDS = 10
+WRITING_SECONDS = 2
 # What `quit` says to the installer, which can only read a number.
 WAS_OFF, STOPPED, WORKING, STUCK, STOPPED_BUT_WORKING = 0, 10, 11, 12, 13
 SETUP_MUTEX, SYNCHRONIZE = "VoiceBrokerSetup-71B5396C", 0x100000
@@ -78,7 +79,7 @@ def require_standard_user():
 def configure(root, args, *, token=None, tools=None):
     """`tools` are the programs the owner confirmed. Without them they are looked up now."""
     require_standard_user()
-    with ipc.owner(root):
+    with changing(root):
         if json.loads((root / "desktop.json").read_bytes()) != {"format": 1}:
             raise Said("Already configured. Refusing to replace an active profile.")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.topic):
@@ -284,13 +285,18 @@ def leave(root):
     managed, found = root / "managed", WAS_OFF
     if policy.sessions.working(managed):
         return WORKING
-    if not ipc.let_go(root, 0):
+    # A settings page holds the lock only while it writes. What keeps it for longer is the broker.
+    if not ipc.let_go(root, WRITING_SECONDS):
         pause = ipc.Off(root).pause          # the owner's own Stop stays what it is
         pause.touch()
         if not ipc.let_go(root, STOP_SECONDS):
             return STUCK                    # the pause stays: it ends when it can, and the next start clears it
-        pause.unlink(missing_ok=True)
-        found = STOPPED
+        # After the owner's own Stop it isn't started again, so it counts as off.
+        found = WAS_OFF if ipc.Off(root).stopped() else STOPPED
+        try:
+            pause.unlink(missing_ok=True)
+        except OSError:
+            pass                            # the next start clears it
         if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
             return STOPPED_BUT_WORKING
     try:
@@ -300,6 +306,16 @@ def leave(root):
     except OSError:
         pass                                         # it leads nowhere then, and what was found out counts
     return found
+
+
+@contextmanager
+def changing(root):
+    """The lock for whoever writes settings. The installer may end a settings page, but only when no one holds this,
+    and from the moment it is there nothing new begins."""
+    with ipc.owner(root):
+        if in_setup():
+            raise Problem("Voice Broker is being installed, updated or removed right now.", "Wait until that is done, then open it again.", kept=UNCHANGED)
+        yield
 
 
 def in_setup():

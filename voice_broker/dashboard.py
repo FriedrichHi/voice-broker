@@ -530,7 +530,7 @@ class Panel:
         return prefs, values
 
     def write(self, body):
-        with ipc.owner(self.root):
+        with desktop.changing(self.root):
             prefs, values = self.wanted(body)
             if body["op"] == "apply":
                 workflow.save_private(self.root / "previous-workflow.json", workflow.export(prefs))

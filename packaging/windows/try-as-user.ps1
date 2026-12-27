@@ -92,6 +92,15 @@ Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $
 Copy-Item -Recurse (Join-Path $app 'program') (Join-Path $app 'program.old')
 Remove-Item (Join-Path $app 'program.old\python\python.exe'), $marked
 Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $python) -and !(Test-Path $marked) -and !(Test-Path "$app\program.old")) 'and what was left of cleaning up goes'
+# It went off while it was being removed, and somebody wants it again.
+Rename-Item (Join-Path $app 'program') 'program.gone'
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $python) -and !(Test-Path "$app\program.gone")) 'a removal that was cut off can be undone by installing'
+# A checker that is itself damaged doesn't get to say that all is well.
+Copy-Item -Recurse (Join-Path $app 'program') (Join-Path $app 'program.old')
+Set-Content (Join-Path $app 'program.old\marked.txt') 'the version from before'
+Set-Content (Join-Path $app 'program\check.py') $null
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $marked)) 'a damaged checker is noticed'
+Remove-Item $marked
 Rename-Item (Join-Path $app 'program') 'program.old'
 Assert ((Install) -eq 0 -and (Test-Path $python) -and !(Test-Path "$app\program.old")) 'the next run repairs what a power cut left between the two names'
 

@@ -9,7 +9,7 @@ It only installs. The guided setup is the program's own first start, because ins
 | `build.py` | collects Python, the packages and Voice Broker, and calls Inno Setup |
 | `requirements.txt` | the exact packages with their checksums |
 | `voice-broker.iss` | the installer's pages, words and rules |
-| `check.py` | compares every file with a list of checksums that was made when the installer was built |
+| `check.py` | compares every file with a list of checksums that was made when the installer was built. The installer runs its own copy |
 | `try.ps1`, `try-as-user.ps1` | install, update while it runs, remove, and take pictures, on GitHub's machine only |
 
 ## What it promises

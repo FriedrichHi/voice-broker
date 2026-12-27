@@ -146,10 +146,11 @@ def test_only_the_installer_counts_as_installed():
 
 
 def test_quit_keeps_a_stop_of_the_owner(root, broker):
+    """It would not start again after an update, and nobody should be told that this went wrong."""
     broker.clear()
     (root / "STOP").touch()
     threading.Timer(.3, broker.set).start()
-    assert leave(root) == desktop.STOPPED and (root / "STOP").exists() and not (root / "PAUSE").exists()
+    assert leave(root) == desktop.WAS_OFF and (root / "STOP").exists() and not (root / "PAUSE").exists()
 
 
 def test_quit_says_that_it_stopped_even_if_an_agent_began_late(root, broker, monkeypatch):
@@ -197,20 +198,46 @@ def test_the_list_of_checksums_finds_what_is_missing_or_changed(tmp_path):
     check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check)
     (tmp_path / "python").mkdir()
-    for name in (*check.NEEDED, "python/one.dll", "python/ü two.py"):
+    for name in ("check.py", "python/one.dll", "python/ü two.py"):
         (tmp_path / name).write_text(name, encoding="utf-8")
-    (tmp_path / check.LIST).write_text(check.listing(tmp_path), encoding="utf-8")
-    listed = (tmp_path / check.LIST).read_bytes()
+    assert check.damaged(tmp_path) == [check.LIST]
+    listed = check.listing(tmp_path).encode()
+    (tmp_path / check.LIST).write_bytes(listed)
     assert check.damaged(tmp_path) == [] == check.damaged(tmp_path, hashlib.sha256(listed).hexdigest())
     assert check.damaged(tmp_path, "0" * 64) == [check.LIST]
-    for short in (b"", listed[:listed.index(b"python/python")], listed[:200]):
+    lines = listed.splitlines(keepends=True)
+    for short in (b"", b"end 0\n", listed[:100], b"".join(lines[:-1]), b"".join(lines[:-2]), b"".join(lines[1:])):
         (tmp_path / check.LIST).write_bytes(short)
-        assert check.damaged(tmp_path)
+        assert check.damaged(tmp_path) == [check.LIST]
     (tmp_path / check.LIST).write_bytes(listed)
     (tmp_path / "python/more.pyc").touch()                  # Python writes these itself
     (tmp_path / "python/one.dll").unlink()
     (tmp_path / "python/ü two.py").write_text("changed")
     assert check.damaged(tmp_path) == ["python/one.dll", "python/ü two.py"]
+
+
+def test_a_page_that_saves_is_waited_for_and_is_no_broker(root, monkeypatch):
+    begun = threading.Event()
+
+    def saves():
+        with desktop.changing(root):
+            begun.set()
+            time.sleep(.3)
+    thread = threading.Thread(target=saves)
+    thread.start()
+    begun.wait(5)
+    assert leave(root) == desktop.WAS_OFF and not (root / "PAUSE").exists()
+    thread.join(5)
+
+
+def test_the_installer_is_noticed_also_after_the_first_look(root, monkeypatch):
+    """The page looked before the installer began, and gets the lock after it."""
+    answers = iter((False, True))
+    monkeypatch.setattr(desktop, "in_setup", lambda: next(answers))
+    prefs = dashboard.workflow.load(root)
+    with pytest.raises(dashboard.Problem, match="installed, updated or removed"):
+        dashboard.Panel(root).act(dict(op="save", prefs=dict(prefs, window=10), revision=dashboard.revision(prefs)))
+    assert dashboard.workflow.load(root) == prefs
 
 
 def test_quit_keeps_its_answer_when_a_link_cannot_be_deleted(root, broker, monkeypatch):

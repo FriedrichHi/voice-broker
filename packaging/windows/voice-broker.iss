@@ -92,6 +92,8 @@ Name: desktopicon; Description: "Also put an icon on the desktop"; Flags: unchec
 [Files]
 ; Copied beside the program that is there. Only when all of it is in place, the two change names.
 Source: "{#Files}\program\*"; DestDir: "{app}\program.new"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The one that checks. A damaged installation can't be trusted to check itself.
+Source: "{#Files}\program\check.py"; Flags: dontcopy
 #ifdef FailHalfway
 ; Only for the trial: a file that isn't there stops the installation after everything above was copied.
 Source: "{src}\not-there"; DestDir: "{app}\program.new"; Flags: external
@@ -110,6 +112,7 @@ Filename: "{app}\program\python\pythonw.exe"; Parameters: "-I -m voice_broker.de
 Type: filesandordirs; Name: "{app}\program"
 Type: filesandordirs; Name: "{app}\program.new"
 Type: filesandordirs; Name: "{app}\program.old"
+Type: filesandordirs; Name: "{app}\program.gone"
 
 [Code]
 #if VER < EncodeVer(6,7,0)
@@ -268,11 +271,11 @@ begin
 end;
 
 { Deletes a program for good. Its Python goes first, piece by piece: Windows doesn't delete the file of a running
-  program, so one that has begun in the last moment stops this before it could lose anything. }
+  program, so one that has begun in the last moment stops this, and what was deleted before that comes back. }
 function Discard(Folder: String): Boolean;
 var
   Names: TStringList;
-  I: Integer;
+  I, J: Integer;
 begin
   Result := True;
   if not DirExists(Folder) then Exit;
@@ -280,14 +283,27 @@ begin
   try
     Result := Runtime(Folder, Names);
     for I := 0 to Names.Count - 1 do
+      if Result then Result := CopyFile(Names[I], Names[I] + '.keep', False);
+    for I := 0 to Names.Count - 1 do
       if Result and not DeleteFile(Names[I]) then begin
         Log('Still in use, so it stays: ' + Names[I]);
         Result := False;
       end;
+    if not Result then
+      for J := 0 to Names.Count - 1 do
+        if FileExists(Names[J]) then
+          DeleteFile(Names[J] + '.keep')
+        else if not RenameFile(Names[J] + '.keep', Names[J]) then
+          Log('Could not put back ' + Names[J]);
   finally
     Names.Free;
   end;
-  if Result then DelTree(Folder, True, True, True);
+  for I := 1 to 10 do
+    if Result and DirExists(Folder) and not DelTree(Folder, True, True, True) then Sleep(500);
+  if Result and DirExists(Folder) then begin
+    Log('Some files are left in ' + Folder);
+    Result := False;
+  end;
 end;
 
 { Whether the program in its place can load its parts. }
@@ -306,16 +322,17 @@ function Complete(Checksum: String): Boolean;
 var
   Code: Integer;
 begin
-  Result := Exec(Part('\python\python.exe'), Trim('-I "' + Part('\check.py') + '" ' + Checksum), ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  ExtractTemporaryFile('check.py');
+  Result := Exec(Part('\python\python.exe'), Trim('-I "' + ExpandConstant('{tmp}\check.py') + '" "' + Part('') + '" ' + Checksum), ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
   if not Result then Log('Files of the program are missing or damaged');
 end;
 
 { Gives the program's folder another name, but only keeps it that way if nothing runs in it. }
-function MoveAside: Boolean;
+function MoveAside(Name: String): Boolean;
 begin
-  Result := RenameSoon(Part(''), Part('.old'));
-  if Result and not Unused(Part('.old')) then begin
-    RenameSoon(Part('.old'), Part(''));
+  Result := RenameSoon(Part(''), Part(Name));
+  if Result and not Unused(Part(Name)) then begin
+    RenameSoon(Part(Name), Part(''));
     Result := False;
   end;
 end;
@@ -325,6 +342,9 @@ end;
 function Repair: String;
 begin
   Result := '';
+  { It went off while it was being removed, and somebody wants it again. }
+  if not DirExists(Part('')) and not DirExists(Part('.old')) and DirExists(Part('.gone')) then
+    if not RenameSoon(Part('.gone'), Part('')) then Result := NOT_BACK;
   if not DirExists(Part('.old')) then Exit;
   if DirExists(Part('')) then begin
     if Imports and Complete('') then begin
@@ -492,14 +512,14 @@ begin
   if Result = '' then Result := Repair;
   if (Result = '') and DirExists(Part('')) then begin
     { There and back: the proof that nothing runs, before anything is copied. }
-    if not MoveAside then
+    if not MoveAside('.old') then
       Result := IN_USE
     else
       RenameSoon(Part('.old'), Part(''));
     if not DirExists(Part('')) then
       Result := NOT_BACK;
   end;
-  if (Result = '') and not Discard(Part('.new')) then
+  if (Result = '') and not (Discard(Part('.new')) and Discard(Part('.gone'))) then
     Result := IN_USE;
   if (Result <> '') and not StartAgain then
     Result := Result + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
@@ -524,15 +544,13 @@ begin
   Free := True;
   if Old then begin
     Running(True);                                         { an assistant may have connected again }
-    Free := MoveAside;
+    Free := MoveAside('.old');
     if not Free and DirExists(Part('')) then Exit;
   end;
   Result := Free and RenameSoon(Part('.new'), Part('')) and Loads;
   if Result or not Old then Exit;
   if DirExists(Part('')) then RenameSoon(Part(''), Part('.new'));
-  if not RenameSoon(Part('.old'), Part('')) then
-    SuppressibleMsgBox('The old version could not be put back. Voice Broker does not work right now. Your settings and records were not touched.' + #13#10 + #13#10 +
-      'Restart the computer, then run this installer again.', mbError, MB_OK, IDOK);
+  if DirExists(Part('.new')) and not DirExists(Part('')) then RenameSoon(Part('.old'), Part(''));
 end;
 
 { A first installation that didn't work leaves nothing that could be opened. }
@@ -541,13 +559,13 @@ begin
   Log('Taking the first installation back');
   RemoveIcon('{userprograms}');
   RemoveIcon('{userdesktop}');
-  Discard(Part(''));
-  Discard(Part('.new'));
-  { Windows must not list something that isn't there. }
-  RegDeleteKeyIncludingSubkeys(HKCU, UNINSTALL_KEY);
-  DeleteFile(ExpandConstant('{app}\unins000.exe'));
-  DeleteFile(ExpandConstant('{app}\unins000.dat'));
-  RemoveDir(ExpandConstant('{app}'));
+  if Discard(Part('')) and Discard(Part('.new')) then begin
+    { Windows must not list something that isn't there. While something is left, it can be removed there. }
+    RegDeleteKeyIncludingSubkeys(HKCU, UNINSTALL_KEY);
+    DeleteFile(ExpandConstant('{app}\unins000.exe'));
+    DeleteFile(ExpandConstant('{app}\unins000.dat'));
+    RemoveDir(ExpandConstant('{app}'));
+  end;
   SuppressibleMsgBox('Voice Broker could not be installed: some of its files are missing or damaged. Nothing was started.' + #13#10 + #13#10 +
     'A virus scanner may have taken them. Look at what it says, then run this installer again.', mbError, MB_OK, IDOK);
 end;
@@ -569,6 +587,10 @@ begin
   ExitCode := NOT_FINISHED;
   if not Update then
     TakeBack
+  else if DirExists(Part('.old')) then
+    { Neither is in its place, or the damaged one still is. The next run finds out which one is good. }
+    SuppressibleMsgBox('The version from before could not be put back, so Voice Broker does not work right now. Your settings and records were not touched.' + #13#10 + #13#10 +
+      'Restart the computer, then run this installer again.', mbError, MB_OK, IDOK)
   else begin
     Discard(Part('.new'));
     if KnownVersion <> '' then RegWriteStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion);
@@ -587,7 +609,8 @@ end;
 { Always called at the end, also after an error or a cancel. The old program was never away. }
 procedure DeinitializeSetup;
 begin
-  if not Finished and WasRunning then StartAgain;
+  if not Finished and not StartAgain then
+    SuppressibleMsgBox('Voice Broker was stopped for this and did not start again. Open it to see why.', mbInformation, MB_OK, IDOK);
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
@@ -622,7 +645,10 @@ begin
     { It has just been told why. This page must not say that all went well. }
     WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker was not installed';
     WizardForm.FinishedLabel.Caption := 'Nothing new is on this computer. Your settings are the same.';
-    if DirExists(Part('')) then begin
+    if DirExists(Part('.old')) then begin
+      WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker does not work right now';
+      WizardForm.FinishedLabel.Caption := 'Restart the computer, then run this installer again. Your settings are the same.';
+    end else if DirExists(Part('')) then begin
       WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker was not updated';
       WizardForm.FinishedLabel.Caption := 'The version from before is still there. Your settings are the same.';
     end;
@@ -645,7 +671,9 @@ begin
     Trouble := 'Voice Broker is being installed or removed right now.' + #13#10 + #13#10 + 'Wait until that is done, then try again. Nothing was changed.'
   else begin
     CreateMutex(MUTEX);
+    { Only what nothing can end. The broker itself is stopped later, after the question. }
     Trouble := Running(False);
+    if Trouble <> AGENT_WORKS then Trouble := '';
   end;
   Result := Trouble = '';
   if not Result then SuppressibleMsgBox(Trouble, mbError, MB_OK, IDOK);
@@ -659,18 +687,18 @@ begin
   if CurUninstallStep = usUninstall then begin
     Trouble := FileInTheWay;
     if Trouble = '' then Trouble := StopAll(False);
-    if Trouble = '' then Trouble := Repair;
     if (Trouble = '') and DirExists(Part('')) then begin
-      { From here on nothing of it runs, and nothing of it can start. }
-      if not MoveAside then
+      { A name of its own, so that a version kept for a repair isn't touched before this is certain. From here on
+        nothing of it runs, and nothing of it can start. }
+      if not (Discard(Part('.gone')) and MoveAside('.gone')) then
         Trouble := IN_USE
-      else if not Discard(Part('.old')) then begin
-        RenameSoon(Part('.old'), Part(''));
+      else if not Discard(Part('.gone')) and FileExists(Part('.gone\python\python.exe')) then begin
+        RenameSoon(Part('.gone'), Part(''));
         Trouble := IN_USE;
       end;
     end;
     if Trouble <> '' then begin
-      StartAgain;
+      if not StartAgain then Trouble := Trouble + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
       SuppressibleMsgBox(Trouble, mbError, MB_OK, IDOK);
       Abort;
     end;
@@ -682,6 +710,8 @@ begin
     RemoveIcon('{userdesktop}');
   end;
   if CurUninstallStep = usDone then begin
+    if DirExists(ExpandConstant('{app}')) then
+      SuppressibleMsgBox('Voice Broker is removed, but some of its files could not be deleted. Delete this folder yourself after a restart:' + #13#10 + ExpandConstant('{app}'), mbInformation, MB_OK, IDOK);
     Settings := ExpandConstant('{localappdata}\VoiceBroker');
     if DirExists(Settings) and not UninstallSilent then
       if TaskDialogMsgBox('Your settings and records are still here', Settings + #13#10 + #13#10 +
