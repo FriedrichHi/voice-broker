@@ -146,6 +146,21 @@ def test_a_window_says_when_it_can_delete_transcripts(made, monkeypatch):
     assert "  worker.end_codex_session: End a Codex session and delete its transcript.\n" in sent[-1]["message"]
 
 
+def test_a_window_too_long_for_a_message_is_approved_on_the_page(made, monkeypatch):
+    broker, sent, cfg = made
+    wordy = {name: dataclasses.replace(cfg.actions[name], description="It " + "does a lot " * 60 + name) for name in cfg.actions["worker.window"].window}
+    monkeypatch.setattr(broker, "load_config", lambda: dataclasses.replace(cfg, actions={**cfg.actions, **wordy}))
+    got = ask(broker, "worker.window", minutes="5", sessions="footer")
+    assert got["state"] == st.PENDING and [a["label"] for a in sent[-1]["actions"]] == ["Read and approve", "Deny"]
+    page = broker.review_details(got["id"], token(sent[-1]))
+    assert all(name + "." in page["details"] for name in wordy) and len(page["covers"]) == 6
+
+
+def test_every_state_has_its_words_on_the_page():
+    for state in (st.APPROVED, st.RUNNING, st.DONE, st.DENIED, st.EXPIRED, st.CANCELLED, st.REFUSED, st.FAILED, st.INTERRUPTED):
+        assert re.search(rf"\b{state}: '", pages.SCRIPT)
+
+
 def test_ending_says_when_the_transcript_goes(made):
     broker, sent, _ = made
     assert "transcript" not in policy.actions(["codex"], "/srv/website")["worker.end_codex_session"]["says"]
@@ -249,6 +264,10 @@ def test_the_page_learns_what_came_of_it_and_no_more(made, phone, code, state):
     assert status == 200 and answer == {"ok": True, "state": state}
     status, answer = phone("/decide", id=got["id"], token=token(sent[-1]), decision="deny")
     assert status == 403 and answer["reason"] == f"this request is already {state}"
+    # After a lost answer a second yes learns the state, and the command runs once.
+    status, answer = phone("/decide", id=got["id"], token=token(sent[-1]), decision="approve", page=True)
+    assert answer["state"] == state and answer["ok"] is (state == st.DONE)
+    assert [json.loads(row)["event"] for row in (broker.audit.path).read_text().splitlines()].count("executed") == 1
 
 
 def test_a_button_in_the_message_is_not_kept_waiting(made, phone, monkeypatch):

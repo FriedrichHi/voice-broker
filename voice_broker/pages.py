@@ -116,6 +116,7 @@ SCRIPT = r"""(() => {
     catch { throw unsure(); }
     if (r.status >= 500) throw unsure();
     const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok !== true) throw unsure();  // the answer was cut off
     if (!r.ok) throw Object.assign(new Error(sentence(j.reason || j.error || ('error ' + r.status))), {state: j.state});
     return j;
   };
@@ -168,6 +169,14 @@ SCRIPT = r"""(() => {
       if (!answered) { over(); msg('The time to answer is over.', 'If nobody answered in time, nothing happened.', true); }
     }
   };
+  // A request that was over before this answer. Nobody says here that it was approved unless its state shows that.
+  const PAST = {
+    approved: 'It was approved before.', running: 'It was approved before and is running.', done: 'It was approved before, and it ran.',
+    denied: 'It was denied before, so it didn\'t run.', expired: 'The time to answer ran out, so it didn\'t run.',
+    cancelled: 'It was cancelled, so it didn\'t run.', refused: 'It was refused, so it didn\'t run.',
+    failed: 'It ended with an error, or never got to you or started. Your assistant can tell you more.',
+    interrupted: 'It was cut off, and nobody can tell whether it ran. Check before you ask for it again.',
+  };
   post((tapOnly ? '/b/' : '/c/') + id + '/details', {token}).then(d => {
     after = d.after;
     $('says').textContent = d.says;
@@ -203,8 +212,7 @@ SCRIPT = r"""(() => {
     ticking = setInterval(tick, 5000);
     tick();
     if (d.expires_in > 0) buttons(true);
-  }).catch(e => { $('says').textContent = 'There is nothing to answer here'; over(); msg(e.unsure ? 'This page can\'t reach your computer.' : e.message, e.unsure ? 'Check that both are online, then open it from the message again.' : '', true); });
-  const NOT_APPROVED = 'Not approved.';
+  }).catch(e => { $('says').textContent = 'There is nothing to answer here'; over(); msg(e.unsure ? 'This page can\'t reach your computer.' : PAST[e.state] || e.message, e.unsure ? 'Check that both are online, then open it from the message again.' : '', true); });
   const CAME = {
     done: () => ['Approved.', after || 'It ran without an error. Your assistant gets the result.'],
     failed: () => ['Approved, but it ended with an error.', 'Your assistant can tell you more. Look at what happened before you ask for it again.'],
@@ -221,8 +229,7 @@ SCRIPT = r"""(() => {
     buttons(false); answered = true;
     try { await what(); clearInterval(ticking); $('left').textContent = ''; }
     catch (e) {
-      // It was approved before: this answer is the second one, after the first got lost on the way.
-      if (not === NOT_APPROVED && ['approved', ...Object.keys(CAME)].includes(e.state)) { over(); return approved(e); }
+      if (PAST[e.state]) { clearInterval(ticking); over(); return msg('This request is over.', PAST[e.state] + (e.state === 'done' && after ? ' ' + after : ''), !['approved', 'running', 'done'].includes(e.state)); }
       answered = false;
       msg(e.unsure ? 'No answer from your computer.' : not, e.message, true);
       if (Date.now() < ends) buttons(true); else over();
@@ -237,7 +244,7 @@ SCRIPT = r"""(() => {
     approved(await post('/c/' + id + '/confirm', {token, page: true, credential: {id: a.id, rawId: b64(a.rawId), type: a.type,
       response: {clientDataJSON: b64(a.response.clientDataJSON), authenticatorData: b64(a.response.authenticatorData),
                  signature: b64(a.response.signature), userHandle: a.response.userHandle ? b64(a.response.userHandle) : null}}}));
-  }, NOT_APPROVED);
+  }, 'Not approved.');
   no.onclick = () => answer(async () => {
     await post('/decide', {id, token, decision: 'deny'});
     done('Denied. Nothing ran.', 'Your assistant sees that you said no.', 5);

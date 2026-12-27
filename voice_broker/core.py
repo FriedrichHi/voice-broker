@@ -27,7 +27,7 @@ from voice_broker import plain
 from voice_broker import store as st
 from voice_broker.audit import Audit
 from voice_broker.config import PLACEHOLDER, RESOLVED, Action, Config
-from voice_broker.notify import Notifier, TooLongToShow, fitting_head
+from voice_broker.notify import MAX_MESSAGE_BYTES, Notifier, TooLongToShow, fitting_head
 from voice_broker.runner import CommandTooLong, LaunchFailed, Runner, remote_for_argv, remote_for_free, ssh_argv
 
 MAX_COMMAND_CHARS = 2000  # anything longer can't be shown whole on the phone, so it's refused
@@ -316,7 +316,9 @@ def _window_plan(cfg: Config, action: Action, command: Any, values: dict[str, st
     if names:
         says += " The same names apply across the listed actions."
     label = f"{minutes}-minute window, " + ("all sessions" if not names else ", ".join(map(plain.quote, names)))
-    return Plan("action", action.name, command, "C" if long_window else action.tier, [], details, "", values,
+    # Too long for a notification: then it is read and approved on the page, like a long text.
+    review = REVIEW_PAGE if len(details.encode()) > MAX_MESSAGE_BYTES else ""
+    return Plan("action", action.name, command, "C" if long_window else action.tier, [], details, review, values,
                 Window(action.window, names, minutes), label=label, says=says,
                 after="The window is open. Every step in it sends you a message with a button that closes the window.")
 
@@ -827,7 +829,8 @@ class Broker:
             current = self.store.get(approval_id)
             if current is not None and current["state"] in APPROVED_ALREADY:
                 return self._repeated(current, source)   # a second tap that lost the race to the first
-            return {"ok": False, "reason": "already decided"}
+            state = (current or rec)["state"]
+            return {"ok": False, "reason": f"this request is already {state}", "state": state}
         self.audit.write("approved", id=approval_id, canonical_hash=rec["canonical_hash"], via=via, source=source)
         try:
             plan = build_plan(cfg, {"kind": rec["kind"], "target": rec["target"], "command": rec["command"]})
