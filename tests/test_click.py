@@ -188,8 +188,13 @@ def test_a_locked_mailbox_is_busy_and_not_stopped(root):
                          "CREATE TABLE heartbeat(stamp REAL);")
         db.execute("INSERT INTO heartbeat VALUES(?)", (time.time(),))
         db.execute("BEGIN EXCLUSIVE")
-        assert "This request was not sent" in ipc.call(root, {"op": "request", "request": {}}, timeout=.3)["say"]
-        assert (found := dashboard.status(root))["online"] and found["busy"]
+        with ipc.owner(root):
+            ipc.whose(root, sys.prefix)
+            assert "This request was not sent" in ipc.call(root, {"op": "request", "request": {}}, timeout=.3)["say"]
+            assert (found := dashboard.status(root))["online"] and found["busy"]
+        # It crashed: its name is still there, its lock isn't. Then the page has to offer a start.
+        assert ipc.whose(root) and not (found := dashboard.status(root))["online"] and not found["busy"]
+        assert not ipc.whose(root)
         db.execute("ROLLBACK")
         assert db.execute("SELECT count(*) FROM calls").fetchone() == (0,)
     (root / "inbox.db").write_text("not a database, but long enough to be looked at as one" * 20)

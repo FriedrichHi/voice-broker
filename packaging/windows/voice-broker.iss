@@ -576,17 +576,32 @@ begin
   if DirExists(Part('.new')) and not DirExists(Part('')) then RenameSoon(Part('.old'), Part(''));
 end;
 
+{ Whether anything of a first installation is still there. }
+function Left: Boolean;
+begin
+  Result := DirExists(Part('')) or DirExists(Part('.new')) or
+    FileExists(ExpandConstant('{app}\unins000.exe')) or FileExists(ExpandConstant('{app}\unins000.dat'));
+end;
+
 { A first installation that didn't work leaves nothing that could be opened. }
 procedure TakeBack;
+var
+  I: Integer;
 begin
   Log('Taking the first installation back');
   RemoveIcon('{userprograms}');
   RemoveIcon('{userdesktop}');
-  if Discard(Part('')) and Discard(Part('.new')) then begin
-    { Windows must not list something that isn't there. While something is left, it can be removed there. }
+  if Discard(Part('')) and Discard(Part('.new')) then
+    for I := 1 to 10 do begin
+      DeleteFile(ExpandConstant('{app}\unins000.exe'));
+      DeleteFile(ExpandConstant('{app}\unins000.dat'));
+      if not Left then break;
+      Sleep(500);
+    end;
+  { Windows must not list something that isn't there. While something is left, the entry stays: with it, this installer
+    takes the folder again. }
+  if not Left then begin
     RegDeleteKeyIncludingSubkeys(HKCU, UNINSTALL_KEY);
-    DeleteFile(ExpandConstant('{app}\unins000.exe'));
-    DeleteFile(ExpandConstant('{app}\unins000.dat'));
     RemoveDir(ExpandConstant('{app}'));
   end;
   SuppressibleMsgBox('Voice Broker could not be installed: some of its files are missing or damaged. Nothing was started.' + #13#10 + #13#10 +
@@ -671,7 +686,7 @@ begin
     WizardForm.FinishedLabel.Caption := 'Nothing new is on this computer. Your settings are the same.' + #13#10 + #13#10 +
       'Look at what your virus scanner says.' + #13#10 + 'Then run this installer again.';
     if FirstTime then begin
-      if DirExists(Part('')) or DirExists(Part('.new')) then
+      if Left then
         WizardForm.FinishedLabel.Caption := 'Some of its files are left. They do not work.' + #13#10 + 'Your settings are the same.' + #13#10 + #13#10 +
           'Look at what your virus scanner says.' + #13#10 + 'Then run this installer again.';
     end else if DirExists(Part('.old')) then begin

@@ -37,7 +37,10 @@ if kind == "stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 open(path + ".started", "w").close()
 if kind == "held":
-    while not os.path.exists(path + ".go"): time.sleep(.05)
+    for _ in range(2400):  # two minutes, if a test ends before it says so
+        if os.path.exists(path + ".go"): break
+        time.sleep(.05)
+    else: sys.exit()
 else:
     time.sleep(4.5 if kind == "stubborn" else 2)
 open(path, "w").close()

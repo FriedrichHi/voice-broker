@@ -74,6 +74,12 @@ def let_go(root, seconds):
             time.sleep(.1)
 
 
+def runs(root):
+    """Whether a broker is there, without asking it. Its name alone can be left over from one that crashed. Without
+    a name the lock isn't touched, so that this is hardly ever in the way of a start."""
+    return bool(whose(root)) and not let_go(root, 0)
+
+
 def _patiently(change, *paths):
     """Windows doesn't let go of a file that somebody is reading this very moment."""
     for left in range(20, -1, -1):
@@ -224,8 +230,8 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
             tidy(db, "DELETE FROM calls WHERE ticket=?", key)
     except (sqlite3.Error, TimeoutError, ValueError) as exc:
         if not sent:
-            # A file somebody else keeps locked says nothing about the broker. It is there more likely than not.
-            return full if isinstance(exc, TimeoutError) or locked(exc) else offline
+            # A mailbox that somebody keeps locked says nothing about the broker. Its own lock does.
+            return full if (isinstance(exc, TimeoutError) or locked(exc)) and runs(root) else offline
     return {"outcome": "unknown", "request_key": message.get("request", {}).get("idempotency_key", ""),
             "say": "No final answer. Use ops_check with the original ID or key. Do not resubmit."}
 
