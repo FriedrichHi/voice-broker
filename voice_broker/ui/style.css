@@ -276,13 +276,6 @@ button.info[aria-expanded="true"] {
   border-color: var(--accent);
   color: var(--on-accent);
 }
-#theme {
-  min-height: 36px;
-  padding: 5px 15px;
-  border-color: var(--edge);
-  color: var(--ink);
-  font-size: 0.875rem;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -863,10 +856,6 @@ dialog form {
   header {
     gap: 8px;
     white-space: nowrap;
-  }
-  header button {
-    padding-inline: 12px;
-    font-size: 0.8125rem;
   }
   #mode .wide {
     display: none;
