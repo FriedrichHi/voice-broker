@@ -870,6 +870,7 @@ dialog form {
   }
   .steps li {
     flex: 1 1 0;
+    min-width: 8px;
   }
   .steps li[aria-current] {
     flex: 0 1 auto;
