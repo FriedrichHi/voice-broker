@@ -33,9 +33,9 @@ function Wait-For([scriptblock]$Test, [int]$Seconds = 40) {
     for ($i = 0; $i -lt $Seconds * 2; $i++) { if (& $Test) { return $true }; Start-Sleep -Milliseconds 500 }
     return $false
 }
-function Test-Broker {
+function Test-Broker([string[]]$Which = @()) {
     $ErrorActionPreference = 'Continue'
-    & $python -I -m voice_broker.desktop doctor 2>$null | Out-Null
+    & $python -I -m voice_broker.desktop @Which doctor 2>$null | Out-Null
     return $LASTEXITCODE -eq 0
 }
 function Entry { (Get-ItemProperty -Path $run -ErrorAction SilentlyContinue).VoiceBroker }
@@ -185,7 +185,7 @@ Assert (Wait-For { Test-Broker }) 'and starts'
 $second = Join-Path $env:TEMP 'second'
 & $python -I -m voice_broker.desktop --profile $second init
 Start-Process $pythonw -ArgumentList "-I -m voice_broker.desktop --profile `"$second`" serve"
-Assert (Wait-For { & $python -I -m voice_broker.desktop --profile $second doctor 2>$null | Out-Null; $LASTEXITCODE -eq 0 }) 'a second one with other settings runs'
+Assert (Wait-For { Test-Broker '--profile', $second }) 'a second one with other settings runs'
 Assert ((Install) -ne 0) 'an update refuses while it does'
 Assert ((Test-Path $before_one) -and (Wait-For { Test-Broker })) 'and the first one still answers'
 & $python -I -m voice_broker.desktop --profile $second stop
