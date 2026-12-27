@@ -172,10 +172,10 @@ class Plan:
     says: str = ""
     # what the page says once it runs
     after: str = ""
-    # what the chat wrote, by parameter, for the page to show in ordinary type. Only on a request that is
-    # `usual`: one the settings have a sentence for, with nothing in it that sentence can't name. The page
-    # shows the exact request of every other one from the start, instead of behind "Details".
+    # what the chat wrote, by parameter, for the page to show in ordinary type
     texts: tuple[tuple[str, str], ...] = ()
+    # the sentence names everything else there is to know, so the page may keep the exact request behind "Details".
+    # It shows that of every other request from the start.
     usual: bool = False
 
 
@@ -343,11 +343,11 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
     review = review_of(*(text for _, text in texts)) if action.tier == "B" else ""
     target = certain_session(values, name)
     label, says = plain.action_words(action, values, target)
-    usual = (action.tier == "B" and bool(action.says) and (target is not None or not action.resolve)
+    usual = (action.tier == "B" and plain.names_everything(action, target)
              and not any(plain.slash_words(text) for _, text in texts)
              and all(visible(values[pname]) == values[pname] for pname, kind in action.params if kind != "text"))
     return Plan("action", name, command if action.params else None, action.tier, argv, details, review, values,
-                stdin=stdin, label=label, says=says, after=action.after, texts=tuple(texts) if usual else (), usual=usual)
+                stdin=stdin, label=label, says=says, after=action.after, texts=tuple(texts), usual=usual)
 
 
 def certain_session(values: dict[str, str], action: str = "") -> str | None:
@@ -747,8 +747,7 @@ class Broker:
         sent = time.strftime("%H:%M:%S", time.localtime(rec["created"]))
         if whole:
             return plain.queue_line(sent, rec["id"], waiting, self._label_of)
-        minutes = max(1, round((rec["expires"] - rec["created"]) / 60))
-        return f"Sent {sent}. {plain.answer_by(minutes)}" + plain.short_queue(waiting, rec["id"], self._label_of)
+        return f"Sent {sent}. {plain.answer_by(round(rec['expires'] - rec['created']))}" + plain.short_queue(waiting, rec["id"], self._label_of)
 
     def _label_of(self, rec: dict[str, Any]) -> str:
         """The label a waiting request was sent under, built again from its record."""
@@ -885,7 +884,7 @@ class Broker:
         # the chat wrote, a second time and in ordinary type. It is a field of its own, so that the page can keep
         # it apart from its own words.
         return {"ok": True, "details": plan.details, "says": plan.says or plan.label or plan.target, "after": plan.after,
-                "texts": [text for _, text in plan.texts], "usual": plan.usual,
+                "texts": [{"name": name, "text": text} for name, text in plan.texts], "usual": plan.usual,
                 "covers": [cfg.actions[name].description or name for name in covered],
                 "waiting": self._queue_line(rec, whole=True), "asked_ago": max(0, round(now - rec["created"])),
                 "expires_in": max(0, round(rec["expires"] - now))}

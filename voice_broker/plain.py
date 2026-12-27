@@ -92,8 +92,17 @@ def head(says: str, queue: str = "") -> str:
     return says + ("\n" + queue if queue else "") + "\n\n"
 
 
-def answer_by(minutes: int) -> str:
-    return f"Answer within {minutes} minute{'' if minutes == 1 else 's'}, or nothing happens."
+def answer_by(seconds: int) -> str:
+    many, unit = (seconds, "second") if seconds % 60 else (seconds // 60, "minute")
+    return f"Answer within {many} {unit}{'' if many == 1 else 's'}, or nothing happens."
+
+
+def names_everything(action: Action, target: str | None) -> bool:
+    """Whether the action's sentence names every value of the request that isn't free text, and the session that was
+    found. Only then can the exact request stand behind "Details". Free text has its own place on the page."""
+    named = set(TEMPLATE_FIELD.findall(action.says))
+    return (bool(action.says) and action.host is None and (not action.resolve or (target is not None and "target" in named))
+            and all(name in named or (kind == "session" and "target" in named) for name, kind in action.params if kind != "text"))
 
 
 def short_queue(waiting: list[dict[str, Any]], mine: str, label_of: Any, limit: int = 2) -> str:

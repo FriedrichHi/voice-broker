@@ -163,7 +163,7 @@ SCRIPT = r"""(() => {
       $('left').textContent = words + '. If nobody does, nothing happens.';
     } else {
       clearInterval(ticking);
-      if (!answered) { over(); msg('The time to answer is over.', 'Nothing happened. If you still want it, ask your assistant again.', true); }
+      if (!answered) { over(); msg('The time to answer is over.', 'If nobody answered in time, nothing happened.', true); }
     }
   };
   post((tapOnly ? '/b/' : '/c/') + id + '/details', {token}).then(d => {
@@ -178,7 +178,12 @@ SCRIPT = r"""(() => {
     $('covers').hidden = !d.covers.length;
     for (const text of d.texts) {
       const box = document.createElement('div');
-      box.className = 'chat'; box.dir = 'auto'; box.textContent = text;
+      if (d.texts.length > 1) {
+        const name = document.createElement('small');
+        name.textContent = 'Its part “' + text.name + '”:';
+        $('texts').append(name);
+      }
+      box.className = 'chat'; box.dir = 'auto'; box.textContent = text.text;
       $('texts').append(box);
     }
     $('text').hidden = !d.texts.length;
@@ -200,11 +205,14 @@ SCRIPT = r"""(() => {
   const CAME = {
     done: () => ['Approved.', after || 'It ran without an error. Your assistant gets the result.'],
     failed: () => ['Approved, but it ended with an error.', 'Your assistant can tell you more. Look at what happened before you ask for it again.'],
+    refused: () => ['Approved, but it didn\'t run.', 'Voice Broker is being stopped, so it starts nothing.'],
+    cancelled: () => ['Approved, but it didn\'t run.', 'It was cancelled before it could start.'],
+    running: () => ['Approved.', 'It is running. Your assistant gets the result.'],
     interrupted: () => ['Approved, but it was cut off.', 'Nobody can tell whether it ran. Check before you ask for it again.'],
   };
   const approved = (answer) => {
-    const [head, more] = (CAME[answer.state] || (() => ['Approved.', 'It is running. Your assistant gets the result.']))();
-    done(head, more, 20, answer.state in CAME && answer.state !== 'done');
+    const [head, more] = (CAME[answer.state] || (() => ['Approved.', 'Your assistant can tell you what comes of it.']))();
+    done(head, more, 20, ['failed', 'refused', 'cancelled', 'interrupted'].includes(answer.state));
   };
   const answer = async (what, not) => {
     buttons(false); answered = true;

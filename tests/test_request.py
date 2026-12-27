@@ -1,5 +1,6 @@
 """What the phone says about a request: plain words first, the exact request always, and nothing of the chat's
 text where Voice Broker speaks. Approving takes exactly what it took before."""
+import dataclasses
 import json
 import re
 import sys
@@ -69,8 +70,8 @@ def test_the_title_and_the_first_sentence_are_plain(made, agent, name):
     for action, params, title, says in (
             ("start", dict(name="footer", text=TEXT), f"Approve? Start “footer” ({name})", f"Start a {name} session called “footer” in the folder “website”."),
             ("message", dict(session="footer", text=TEXT), f"Approve? Message “footer” ({name})", f"Send a message to “footer”, a {name} session in the folder “website”."),
-            ("interrupt", dict(session="footer"), f"Approve? Interrupt “footer” ({name})", f"Interrupt “footer”, a {name} session. What it is doing right now is stopped."),
-            ("end", dict(session="footer"), f"Approve? End “footer” ({name})", f"End “footer”, a {name} session. If it is still working, it is stopped.")):
+            ("interrupt", dict(session="footer"), f"Approve? Interrupt “footer” ({name})", f"Interrupt “footer”, a {name} session. It is told to stop what it is doing right now."),
+            ("end", dict(session="footer"), f"Approve? End “footer” ({name})", f"End “footer”, a {name} session. If it is still working, it is told to stop.")):
         got = ask(broker, f"worker.{action}_{agent}_session", **params)
         assert got["state"] == st.PENDING and sent[-1]["title"] == title and len(title) <= 45
         assert sent[-1]["message"].startswith(says + "\nSent ") and "Answer within 2 minutes, or nothing happens." in sent[-1]["message"]
@@ -85,7 +86,7 @@ def test_the_page_has_all_that_the_request_holds_and_keeps_the_texts_apart(made)
     assert page["details"] == plan.details and page["details"] in sent[-1]["message"]
     for part in ("name: footer", core.quoted(FAKE), "Action: worker.start_codex_session", "Runs on:", "Command: codex-start ", "website"):
         assert part in page["details"]
-    assert page["texts"] == [FAKE] and page["usual"] and page["asked_ago"] == 0 and page["expires_in"] == 120
+    assert page["texts"] == [{"name": "text", "text": FAKE}] and page["usual"] and page["asked_ago"] == 0 and page["expires_in"] == 120
     for ours in ("says", "after", "waiting"):
         assert "Approved by" not in page[ours] and "Nothing will run" not in page[ours]
 
@@ -100,7 +101,7 @@ def test_anything_unusual_shows_the_exact_request_from_the_start(made, monkeypat
         return shown
     assert page("worker.interrupt_codex_session", session="footer")["usual"]
     slash = page("worker.message_codex_session", session="footer", text="/model something")
-    assert not slash["usual"] and slash["texts"] == [] and "> /model something" in slash["details"]
+    assert not slash["usual"] and slash["texts"][0]["text"] == "/model something" and "> /model something" in slash["details"]
     window = page("worker.window", minutes="30", sessions="footer")
     assert not window["usual"] and sum(what.startswith("Start a Codex session. It works in ") for what in window["covers"]) == 1
     assert len(window["covers"]) == 6 and all(name in window["details"] for name in cfg.actions["worker.window"].window)
@@ -109,6 +110,23 @@ def test_anything_unusual_shows_the_exact_request_from_the_start(made, monkeypat
     assert not unclear["usual"] and unclear["says"].startswith("Interrupt the session shown below, a Codex session.")
     broker.passkeys = type("Keys", (), {"registered": lambda self: ["sample"]})()
     assert not page("desktop.verify")["usual"]
+
+
+@pytest.mark.parametrize("change, usual", [
+    ({}, True), ({"says": ""}, False), ({"says": "Send a message."}, False), ({"says": "Send {text}."}, False), ({"host": "web"}, False),
+    ({"tier": "C"}, False), ({"resolve": ["look", "{repo}"], "argv": ["run", "{resolved}", "{text}"]}, False)])
+def test_details_only_start_closed_when_the_sentence_names_everything(change, usual):
+    table = {"tier": "B", "argv": ["run", "{repo}", "{text}"], "params": {"repo": "repo", "text": "text"},
+             "says": "Send a message to {repo}.", "description": "Sample", **change}
+    hosts = {"web": config.Host("web", "192.0.2.1", "worker")} if "host" in change else {}
+    action = config._action("sample", table, hosts)
+    assert (action.tier == "B" and plain.names_everything(action, None)) is usual
+
+
+def test_ending_says_when_the_transcript_goes(made):
+    broker, sent, _ = made
+    assert "transcript" not in policy.actions(["codex"], "/srv/website")["worker.end_codex_session"]["says"]
+    assert "Its transcript is deleted." in policy.actions(["codex"], "/srv/website", True)["worker.end_codex_session"]["says"]
 
 
 def test_a_managed_line_names_only_a_session_of_its_own_agent():
@@ -126,6 +144,19 @@ def test_a_folder_name_cannot_say_anything_else(folder, says):
     assert policy.folder_words(folder) == says
     data = {"actions": {k: v for k, v in policy.actions(["codex"], folder).items() if "start" in k}}
     assert says in data["actions"]["worker.start_codex_session"]["says"]
+
+
+def test_the_time_to_answer_is_the_real_one():
+    assert [plain.answer_by(n).split(",")[0][14:] for n in (10, 60, 90, 120, 900)] == ["10 seconds", "1 minute", "90 seconds", "2 minutes", "15 minutes"]
+
+
+def test_a_stop_after_the_tap_is_not_told_as_running(made, phone):
+    broker, sent, _ = made
+    got = ask(broker, "worker.start_codex_session", name="footer", text=TEXT)
+    broker.stop_flag.touch()
+    assert phone("/decide", id=got["id"], token=token(sent[-1]), decision="approve", page=True)[1] == {"ok": True, "state": st.REFUSED}
+    for state in (st.DONE, st.FAILED, st.REFUSED, st.CANCELLED, st.INTERRUPTED, st.RUNNING):
+        assert f"    {state}: () => [" in pages.SCRIPT
 
 
 def test_what_else_waits_is_one_short_line_and_the_page_has_all_of_it(made):
@@ -148,6 +179,10 @@ def test_a_reminder_names_the_request_in_plain_words_and_never_its_text(made):
     title, text = escalate.summary(broker.store.waiting(1000.0), 1060.0, False, cfg)
     assert title == "1 approval waiting for you" and text.startswith("- Start a Codex session, tap, waiting 1 min, 1 min left")
     assert "private words" not in text and "footer" not in text
+    for description in ("Two\nlines. More.", "x" * 65, ""):
+        action = dataclasses.replace(cfg.actions["worker.start_codex_session"], description=description)
+        odd = dataclasses.replace(cfg, actions={action.name: action})
+        assert "- action worker.start_codex_session, tap" in escalate.summary(broker.store.waiting(1000.0), 1060.0, False, odd)[1]
     assert "- action worker.start_codex_session, tap" in escalate.summary(broker.store.waiting(1000.0), 1060.0, False)[1]
 
 

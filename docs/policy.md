@@ -23,7 +23,7 @@ description = "Restart the example website"
 | `host` | a machine from `[hosts]`, reached over SSH. Without it the command runs where the broker runs |
 | `params` | values the assistant may fill in, each with a kind. `"{name}"` in `argv` stands for the whole element |
 | `description` | shown in the list. Its first sentence is what the phone shows |
-| `says`, `label` | better words for the phone, if the description isn't enough. With `says`, a level B request with nothing unusual in it keeps the exact command behind **Details** on its page. Without it, the page shows everything from the start |
+| `says`, `label` | better words for the phone, if the description isn't enough. The page keeps the exact request of a level B action behind **Details** only if `says` names every value that isn't free text, as `{param}`, or `{target}` for a session that `resolve` found, and the action has no `host`. Otherwise it shows everything from the start |
 | `after` | what the page says once an approved action went well, for example how to stop it |
 | `resolve` | a command that only looks, and prints one line saying which session or process is meant. It runs before you are asked, so it must not change anything. The phone shows that line, and `argv` gets it as `"{resolved}"` |
 | `own_tap` | `true` means no window may ever cover this action |

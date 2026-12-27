@@ -242,7 +242,7 @@ def _name(record: dict[str, Any], cfg: Config | None) -> str:
     action whose settings have plain words, else its kind and name in plain characters, with no ":" after them."""
     action = cfg.actions.get(record["target"]) if cfg and record["kind"] == "action" else None
     said = plain.first_sentence(action.description).rstrip(".") if action and action.says else ""
-    return said if 0 < len(said) <= MAX_NAME_CHARS else f"{_plain(record['kind'])} {_plain(record['target'])}"
+    return said if 0 < len(said) <= MAX_NAME_CHARS and said.isprintable() else f"{_plain(record['kind'])} {_plain(record['target'])}"
 
 
 def summary(waiting: list[dict[str, Any]], now: float, last: bool, cfg: Config | None = None) -> tuple[str, str]:
