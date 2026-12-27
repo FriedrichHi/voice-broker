@@ -101,8 +101,14 @@ def names_everything(action: Action, target: str | None) -> bool:
     """Whether the action's sentence names every value of the request that isn't free text, and the session that was
     found. Only then can the exact request stand behind "Details". Free text has its own place on the page."""
     named = set(TEMPLATE_FIELD.findall(action.says))
-    return (bool(action.says) and action.host is None and (not action.resolve or (target is not None and "target" in named))
-            and all(name in named or (kind == "session" and "target" in named) for name, kind in action.params if kind != "text"))
+    if not action.says or action.host is not None or "target" in dict(action.params):
+        return False                                # {target} is what was found, never a value of that name
+    if action.resolve and (target is None or "target" not in named):
+        return False
+    sessions = [name for name, kind in action.params if kind == "session"]
+    # The found session stands for the one that was asked for, if that is the only one there is.
+    found = set(sessions) if action.resolve and len(sessions) == 1 and "{%s}" % sessions[0] in action.resolve else set()
+    return all(name in named | found for name, kind in action.params if kind != "text")
 
 
 def short_queue(waiting: list[dict[str, Any]], mine: str, label_of: Any, limit: int = 2) -> str:

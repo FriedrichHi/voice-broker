@@ -123,6 +123,29 @@ def test_details_only_start_closed_when_the_sentence_names_everything(change, us
     assert (action.tier == "B" and plain.names_everything(action, None)) is usual
 
 
+@pytest.mark.parametrize("params, says, resolve, usual", [
+    ({"target": "session", "text": "text"}, "Message {target}.", [], False),            # a value called target isn't the one that was found
+    ({"session": "session", "text": "text"}, "Message {target}.", ["look", "{session}"], True),
+    ({"session": "session", "to": "session", "text": "text"}, "Copy {target}.", ["look", "{session}", "{to}"], False),
+    ({"session": "session", "to": "session", "text": "text"}, "Copy {target} to {to}.", ["look", "{session}"], False),
+    ({"session": "session", "to": "session", "text": "text"}, "Copy {target} ({session}) to {to}.", ["look", "{session}"], True)])
+def test_the_found_session_stands_for_no_other_value(params, says, resolve, usual):
+    argv = ["run", *(["{resolved}"] if resolve else []), *("{%s}" % name for name in params if "{%s}" % name not in resolve)]
+    action = config._action("sample", {"tier": "B", "argv": argv, "params": params, "resolve": resolve, "says": says}, {})
+    assert plain.names_everything(action, "found" if resolve else None) is usual
+
+
+def test_a_window_says_when_it_can_delete_transcripts(made, monkeypatch):
+    broker, sent, cfg = made
+    ask(broker, "worker.window", minutes="5", sessions="footer")
+    assert "  worker.end_codex_session: End a Codex session.\n" in sent[-1]["message"] and "transcript" not in sent[-1]["message"]
+    table = {name: dataclasses.replace(cfg.actions[name], description=words["description"])
+             for name, words in policy.actions(["codex", "hermes"], "/srv/website", True).items() if name in cfg.actions}
+    monkeypatch.setattr(broker, "load_config", lambda: dataclasses.replace(cfg, actions={**cfg.actions, **table}))
+    ask(broker, "worker.window", minutes="6", sessions="footer")
+    assert "  worker.end_codex_session: End a Codex session and delete its transcript.\n" in sent[-1]["message"]
+
+
 def test_ending_says_when_the_transcript_goes(made):
     broker, sent, _ = made
     assert "transcript" not in policy.actions(["codex"], "/srv/website")["worker.end_codex_session"]["says"]

@@ -110,12 +110,11 @@ SCRIPT = r"""(() => {
   const sentence = (t) => t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');
   const post = async (url, body) => {
     let r;
+    // Also a proxy in between may give up while the answer has long arrived.
+    const unsure = () => Object.assign(new Error('It isn\'t clear whether that reached your computer. Check that both are online, then try again. Your answer counts only once.'), {unsure: true});
     try { r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); }
-    catch {
-      const e = new Error('It isn\'t clear whether that reached your computer. Check that both are online, then try again. Your answer counts only once.');
-      e.unsure = true;
-      throw e;
-    }
+    catch { throw unsure(); }
+    if (r.status >= 500) throw unsure();
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(sentence(j.reason || j.error || ('error ' + r.status)));
     return j;

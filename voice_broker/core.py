@@ -283,7 +283,13 @@ def _ends(minutes: int) -> str:
             "if you approve now.\n")
 
 
-def _window_plan(action: Action, command: Any, values: dict[str, str]) -> Plan:
+def _what(cfg: Config, name: str) -> str:
+    """What a covered action does, after its name, when its settings have plain words for it."""
+    action = cfg.actions[name]
+    return ": " + plain.first_sentence(action.description) if action.says and action.description.isprintable() else ""
+
+
+def _window_plan(cfg: Config, action: Action, command: Any, values: dict[str, str]) -> Plan:
     minutes = int(values["minutes"])
     if minutes > action.max_minutes:
         raise RequestError(f"a window can be at most {action.max_minutes} minutes")
@@ -298,7 +304,7 @@ def _window_plan(action: Action, command: Any, values: dict[str, str]) -> Plan:
     details = (f"WINDOW of {minutes} minutes, for {whom}.\n" + _ends(minutes)
                + (f"Longer than {ONE_TAP_WINDOW_MINUTES} minutes, so it takes your fingerprint.\n" if long_window else "")
                + "In it these run WITHOUT a further tap:\n"
-               + "".join(f"  {covered}\n" for covered in action.window)
+               + "".join(f"  {covered}{_what(cfg, covered)}\n" for covered in action.window)
                + ("If one of them can start or reopen a session, a new one under one of these names counts too.\n"
                   if names else "")
                + "Each one is sent to your phone as it runs, with a Stop button that closes the window.\n"
@@ -327,7 +333,7 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
     if action.window:
         if cfg.named_windows_only and values["sessions"] == ALL_SESSIONS:
             raise RequestError("This machine requires a named session")
-        return _window_plan(action, command, values)
+        return _window_plan(cfg, action, command, values)
     host = cfg.hosts[action.host] if action.host else None
     argv, stdin = _on_host(cfg, action, action.argv, values)
     if action.stdin:

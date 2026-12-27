@@ -115,7 +115,7 @@ def words(agent, workspace, clear=False):
         "end": dict(label=f"End {{target}} ({who})", says=f"End {{target}}, a {who} session. If it is still working, it is told to stop."
                          + (" Its transcript is deleted." if clear else ""),
                     after=f"The session is told to end. What it changed in the folder stays. {look}",
-                    description=f"End a {who} session. It works in {workspace}."),
+                    description=f"End a {who} session{' and delete its transcript' if clear else ''}. It works in {workspace}."),
         "interrupt": dict(label=f"Interrupt {{target}} ({who})",
                           says=f"Interrupt {{target}}, a {who} session. It is told to stop what it is doing right now.",
                           after=f"The session is told to stop. It stays, so you can send it another message later. {look}",
