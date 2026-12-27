@@ -66,6 +66,10 @@ UNTRUSTED_START = ("----- text from the chat, word for word, not checked by Voic
 UNTRUSTED_END = "----- end of the text -----"
 
 
+def _columns(text: str) -> int:
+    return sum(4 if ch == "\t" else 2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+
+
 def quoted(text: str) -> str:
     """Text from the voice as the phone shows it: every line behind a mark, so no line of it can
     pass for one of the broker's own lines (the end marker, a field name). Long lines are broken here,
@@ -74,10 +78,15 @@ def quoted(text: str) -> str:
     for line in text.split("\n"):
         pieces, width = [""], 0
         for ch in line:
-            columns = 4 if ch == "\t" else 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+            columns = _columns(ch)
             if width + columns > QUOTE_WIDTH:
-                pieces.append("")
-                width = 0
+                # after the last blank, if there is one, so that no word is torn; every character stays
+                kept, blank, rest = pieces[-1].rpartition(" ")
+                if not blank or ch == " ":
+                    kept, blank, rest = pieces[-1], "", ""
+                pieces[-1] = kept + blank
+                pieces.append(rest)
+                width = _columns(rest)
             pieces[-1] += ch
             width += columns
         shown += [QUOTE_MARK + pieces[0], *(MORE_MARK + piece for piece in pieces[1:])]

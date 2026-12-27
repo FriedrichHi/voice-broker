@@ -191,6 +191,16 @@ def test_ending_says_when_the_transcript_goes(made):
     assert "Its transcript is deleted." in policy.actions(["codex"], "/srv/website", True)["worker.end_codex_session"]["says"]
 
 
+@pytest.mark.parametrize("text", ["Read the ten newest texts in the folder incoming.", "x" * 100, "word " + "x" * 80 + " end", " " * 90, "語" * 50, "a\tb " * 30, "ends in blanks" + " " * 40, ""])
+def test_long_lines_break_between_words_and_keep_every_character(text):
+    lines = core.quoted(text).split("\n")
+    assert lines[0].startswith("> ") and all(line.startswith(">> ") for line in lines[1:])
+    pieces = [lines[0][2:], *(line[3:] for line in lines[1:])]
+    assert "".join(pieces) == text and all(core._columns(piece) <= core.QUOTE_WIDTH for piece in pieces)
+    if "ten newest" in text:
+        assert pieces == ["Read the ten newest texts in the ", "folder incoming."]
+
+
 def test_a_managed_line_names_only_a_session_of_its_own_agent():
     line = f"codex {'a1' * 8} - | footer | /srv/website"
     assert core.certain_session({core.RESOLVED: line}, "worker.end_codex_session") == "footer"
