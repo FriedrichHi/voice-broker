@@ -189,3 +189,18 @@ def test_nothing_starts_while_the_installer_works(root, capsys):
     finally:
         kernel.CloseHandle(ctypes.c_void_p(handle))
     assert not desktop.in_setup()
+
+
+def test_the_list_of_checksums_finds_what_is_missing_or_changed(tmp_path):
+    spec = importlib.util.spec_from_file_location("check", WINDOWS / "check.py")
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    (tmp_path / "python").mkdir()
+    for name in ("check.py", "python/one.dll", "python/ü two.py"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    (tmp_path / check.LIST).write_text(check.listing(tmp_path), encoding="utf-8")
+    assert check.damaged(tmp_path) == []
+    (tmp_path / "python/more.pyc").touch()                  # Python writes these itself
+    (tmp_path / "python/one.dll").unlink()
+    (tmp_path / "python/ü two.py").write_text("changed")
+    assert check.damaged(tmp_path) == ["python/one.dll", "python/ü two.py"]

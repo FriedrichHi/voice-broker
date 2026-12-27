@@ -56,6 +56,10 @@ foreach ($name in 'python', 'program') {
 Assert ((Install -More "/DIR=`"$foreign`"") -ne 0) 'refuses a folder that holds other files'
 Assert (@(Get-ChildItem $foreign -Recurse -File).Count -eq 2) 'and leaves those files alone'
 
+# A first installation whose program is damaged.
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -ne 0) 'a damaged first installation says so'
+Assert (!(Test-Path (Join-Path $app 'program')) -and !(Test-Path (Join-Path $app 'program.new')) -and !(Test-Path $icon)) 'and leaves nothing that could be opened'
+
 # The installer that sees nothing and believes nobody. Windows has to stop it: the file of a running program
 # can't be opened for writing. Whoever runs there may be an agent.
 $blind = Join-Path $Trials 'trial-blind.exe'
@@ -72,6 +76,15 @@ Assert ($LASTEXITCODE -eq 0 -and (Test-Path $icon) -and (Test-Path $uninstall)) 
 Stop-Process -Id $somebody.Id
 Start-Sleep 1
 Assert ((Install) -eq 0) 'the real installer goes over it'
+
+# The computer went off exactly between the two names.
+Rename-Item (Join-Path $app 'program') 'program.old'
+Assert ((Install) -eq 0 -and (Test-Path $python) -and !(Test-Path "$app\program.old")) 'the next run repairs what a power cut left between the two names'
+
+# Somebody's file with the name of one of our folders.
+Set-Content (Join-Path $app 'program.old') 'mine'
+Assert ((Install) -ne 0 -and (Get-Content (Join-Path $app 'program.old')) -eq 'mine' -and (Test-Path $python)) 'a file in the way is named, not deleted'
+Remove-Item (Join-Path $app 'program.old')
 Assert ((Remove) -eq 0) 'removing says that it worked'
 Assert (Wait-For { !(Test-Path $app) }) 'and nothing of the program is left'
 
@@ -93,7 +106,12 @@ Assert ($inside -eq 0) 'and none of them comes from anywhere else'
 Assert ($LASTEXITCODE -eq 0) 'it knows that it was installed, and sees the older installation'
 & $python -I -m voice_broker.desktop init
 Assert ($LASTEXITCODE -eq 0) 'makes a private profile'
-$before = (Get-FileHash (Join-Path $settings 'desktop.json')).Hash
+& $python -I -c "from voice_broker import workflow as w, desktop as d; r=d.location(); w.save_private(r/'workflow.json', dict(w.load(r), window=10))"
+New-Item -ItemType Directory -Force (Join-Path $settings 'managed') | Out-Null
+Set-Content (Join-Path $settings 'managed\keep.txt') 'mine'
+# What nothing here changes while the broker runs, byte for byte.
+function Kept { (Get-FileHash (Join-Path $settings 'desktop.json'), (Join-Path $settings 'workflow.json'), (Join-Path $settings 'managed\keep.txt')).Hash -join ' ' }
+$before = Kept
 
 Start-Process $pythonw -ArgumentList '-I -m voice_broker.desktop serve'
 Assert (Wait-For { Test-Broker }) 'the broker runs and answers'
@@ -121,7 +139,7 @@ Start-Sleep 1
 $before_one = Join-Path $app 'program\before.txt'
 Set-Content $before_one 'the version from before'
 Assert ((Install (Join-Path $Trials 'trial-halfway.exe')) -ne 0) 'an update that breaks off says so'
-function Test-Untouched { (Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.new')) -and !(Test-Path (Join-Path $app 'program.old')) }
+function Test-Untouched { ((Kept) -eq $before) -and (Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.new')) -and !(Test-Path (Join-Path $app 'program.old')) }
 Assert (Test-Untouched) 'the old program was never away'
 Assert (Wait-For { Test-Broker }) 'and it runs again'
 Assert (Test-Path $icon) 'with its icon'
@@ -164,7 +182,7 @@ Assert ((Install -More '/TASKS=desktopicon') -eq 0) 'an update over the running 
 Assert (!(Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.old')) -and !(Test-Path (Join-Path $app 'program.new'))) 'nothing of the old program is left'
 Assert (Wait-For { Test-Broker }) 'the broker runs again afterwards'
 Assert ($assistant.WaitForExit(5000)) 'the old connection of the assistant is closed'
-Assert ((Get-FileHash (Join-Path $settings 'desktop.json')).Hash -eq $before) 'the settings are the same'
+Assert ((Kept) -eq $before) 'the settings are the same'
 Assert ((Entry) -eq "`"$pythonw`" -I -m voice_broker.desktop serve") 'start with Windows stays exactly as it was'
 
 # Somebody puts an icon of their own in the place of ours.
@@ -176,7 +194,7 @@ $link.TargetPath = "$env:SystemRoot\System32\notepad.exe"; $link.Arguments = '';
 Assert ((Remove) -eq 0) 'removing works while everything of ours runs'
 Assert (Wait-For { !(Test-Path $app) }) 'removing takes the whole program folder away'
 Assert (!(Test-Path $icon) -and !(Entry) -and !(Running)) 'and the icon, the start entry and everything that ran'
-Assert ((Get-FileHash (Join-Path $settings 'desktop.json')).Hash -eq $before) 'the settings stay'
+Assert ((Kept) -eq $before) 'the settings stay'
 Assert (Test-Path $desktop) 'an icon that somebody replaced stays'
 Remove-Item $desktop
 Assert ((Get-Content (Join-Path $old 'mine.txt')) -eq 'from the source code') 'the older installation was never touched'

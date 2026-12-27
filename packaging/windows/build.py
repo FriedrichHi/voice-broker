@@ -83,6 +83,14 @@ def pictures(folder):
         wide, high, lambda x, y: icon.colour((x - left) * icon.SIDE / logo, (y - top) * icon.SIDE / logo) or icon.GROUND))
 
 
+def listed(program):
+    """The list that check.py compares the files with after they were copied."""
+    shutil.copy(HERE / "check.py", program)
+    sys.path.insert(0, str(HERE))
+    import check
+    (program / check.LIST).write_text(check.listing(program), encoding="utf-8", newline="\n")
+
+
 def collect(folder):
     if folder.exists():
         raise SystemExit(f"{folder} is already there. Choose a new folder.")
@@ -93,6 +101,7 @@ def collect(folder):
     for name, there in (("LICENSE", "LICENSE.txt"), ("NOTICE.md", "NOTICE.txt")):    # Windows opens these with a click
         shutil.copy(BASE / name, program / there)
     pictures(folder)
+    listed(program)
 
 
 def compile_installer(folder, *trial):

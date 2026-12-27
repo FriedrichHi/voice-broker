@@ -289,134 +289,6 @@ begin
   Log('It did not start again');
 end;
 
-{ -- installing and updating ---------------------------------------------------------------------- }
-
-function IsEmpty(Folder: String): Boolean;
-var
-  Found: TFindRec;
-begin
-  { Every folder has "." and "..". If not even these are found, it can't be read. }
-  Result := FindFirst(AddBackslash(Folder) + '*', Found);
-  if Result then
-    try
-      repeat
-        if (Found.Name <> '.') and (Found.Name <> '..') then Result := False;
-      until not FindNext(Found);
-    finally
-      FindClose(Found);
-    end;
-end;
-
-{ A folder with something in it is only used if Windows knows it as our own installation. }
-function FolderTrouble: String;
-var
-  Folder, Known: String;
-  Old, New: Int64;
-begin
-  Result := '';
-  Folder := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
-  if RegQueryStringValue(HKCU, UNINSTALL_KEY, 'InstallLocation', Known) then
-    Known := RemoveBackslashUnlessRoot(Known);
-  if (Known <> '') and DirExists(Known) then begin
-    if CompareText(Known, Folder) <> 0 then
-      Result := 'Voice Broker is already installed in another folder:' + #13#10 + Known + #13#10 + #13#10 +
-        'Install it there, or remove it first under Windows'' settings, Apps, Installed apps. Nothing was changed.'
-    else if RegQueryStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion) and StrToVersion(KnownVersion, Old) and
-            StrToVersion('{#WindowsVersion}', New) and (ComparePackedVersion(Old, New) > 0) then
-      Result := 'A newer version is already installed: ' + KnownVersion + #13#10 + #13#10 +
-        'If you want the older one, remove the newer one first. Nothing was changed.';
-  end else if DirExists(Folder) and not IsEmpty(Folder) then
-    Result := 'There are already other files in this folder:' + #13#10 + Folder + #13#10 + #13#10 +
-      'Move them somewhere else or choose another folder, then try again. Nothing was changed.';
-end;
-
-{ What this returns is shown, and nothing is installed. }
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-begin
-  Result := FolderTrouble;
-  if Result <> '' then Exit;
-  { Left over when the computer went off: between the two renames, or during copying or cleaning up. }
-  if not DirExists(Part('')) and DirExists(Part('.old')) then RenameFile(Part('.old'), Part(''));
-  Result := StopAll;
-  if (Result = '') and DirExists(Part('')) then begin
-    { There and back: the proof that nothing runs, before anything is copied. }
-    DelTree(Part('.old'), True, True, True);
-    if not MoveAside then
-      Result := IN_USE
-    else
-      RenameSoon(Part('.old'), Part(''));
-    if not DirExists(Part('')) then
-      Result := 'Windows did not give the folder of Voice Broker its name back.' + #13#10 + #13#10 +
-        'Rename the folder yourself from program.old to program:' + #13#10 + ExpandConstant('{app}');
-  end;
-  if Result = '' then
-    DelTree(Part('.new'), True, True, True)
-  else
-    StartAgain;
-end;
-
-{ Whether the program in its place can load all of its parts. }
-function Loads: Boolean;
-var
-  Code: Integer;
-begin
-#ifdef Broken
-  DeleteFile(Part('\python\Lib\site-packages\voice_broker\server.py'));
-#endif
-  Result := Exec(Part('\python\python.exe'), '-I -c "import voice_broker.server, voice_broker.dashboard, voice_broker.mcp_adapter"',
-    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
-end;
-
-{ The new program takes the place of the old one. False if everything is as it was before. }
-function ChangeOver: Boolean;
-var
-  Old, Free: Boolean;
-begin
-  Result := False;
-  Old := DirExists(Part(''));
-  Free := True;
-  if Old then begin
-    Running(True);                                         { an assistant may have connected again }
-    Free := MoveAside;
-    if not Free and DirExists(Part('')) then Exit;
-  end;
-  Result := Free and RenameSoon(Part('.new'), Part('')) and Loads;
-  if Result or not Old then Exit;
-  if DirExists(Part('')) then RenameSoon(Part(''), Part('.new'));
-  if not RenameSoon(Part('.old'), Part('')) then
-    SuppressibleMsgBox('The old version could not be put back. Voice Broker does not work right now. Your settings and records were not touched.' + #13#10 + #13#10 +
-      'Restart the computer, then run this installer again.', mbError, MB_OK, IDOK);
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-begin
-  if CurStep <> ssPostInstall then Exit;
-  Finished := True;
-  if ChangeOver then begin
-    DelTree(Part('.old'), True, True, True);
-    if not StartAgain then
-      SuppressibleMsgBox('Voice Broker is updated, but it did not start again.' + #13#10 + #13#10 + 'Open it to see why.', mbInformation, MB_OK, IDOK);
-  end else begin
-    ExitCode := NOT_FINISHED;
-    DelTree(Part('.new'), True, True, True);
-    if KnownVersion <> '' then RegWriteStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion);
-    StartAgain;
-    SuppressibleMsgBox('The new version could not take its place, so the version from before is still there. Your settings are the same.' + #13#10 + #13#10 +
-      'Close Codex, Hermes and other assistants, then run this installer again.', mbError, MB_OK, IDOK);
-  end;
-end;
-
-function GetCustomSetupExitCode: Integer;
-begin
-  Result := ExitCode;
-end;
-
-{ Always called at the end, also after an error or a cancel. The old program was never away. }
-procedure DeinitializeSetup;
-begin
-  if not Finished and WasRunning then StartAgain;
-end;
-
 { -- icons ----------------------------------------------------------------------------------------- }
 
 { Whether an icon starts Voice Broker's page and nothing else, from this installation or the one from the source code. }
@@ -454,6 +326,175 @@ begin
   if IconIs(File, Part('\python\pythonw.exe')) then DeleteFile(File);
 end;
 
+{ -- installing and updating ---------------------------------------------------------------------- }
+
+function IsEmpty(Folder: String): Boolean;
+var
+  Found: TFindRec;
+begin
+  { Every folder has "." and "..". If not even these are found, it can't be read. }
+  Result := FindFirst(AddBackslash(Folder) + '*', Found);
+  if Result then
+    try
+      repeat
+        if (Found.Name <> '.') and (Found.Name <> '..') then Result := False;
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+{ A plain file with the name of one of our folders. No folder can take its place, and it isn't ours to delete. }
+function FileInTheWay: String;
+var
+  Names: TArrayOfString;
+  I: Integer;
+begin
+  Result := '';
+  SetArrayLength(Names, 3);
+  Names[0] := ''; Names[1] := '.new'; Names[2] := '.old';
+  for I := 0 to 2 do
+    if FileExists(Part(Names[I])) then
+      Result := 'There is a file where Voice Broker needs a folder:' + #13#10 + Part(Names[I]) + #13#10 + #13#10 +
+        'Move it somewhere else, then try again. Nothing was changed.';
+end;
+
+{ A folder with something in it is only used if Windows knows it as our own installation. }
+function FolderTrouble: String;
+var
+  Folder, Known: String;
+  Old, New: Int64;
+begin
+  Result := '';
+  Folder := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if RegQueryStringValue(HKCU, UNINSTALL_KEY, 'InstallLocation', Known) then
+    Known := RemoveBackslashUnlessRoot(Known);
+  if (Known <> '') and DirExists(Known) then begin
+    if CompareText(Known, Folder) <> 0 then
+      Result := 'Voice Broker is already installed in another folder:' + #13#10 + Known + #13#10 + #13#10 +
+        'Install it there, or remove it first under Windows'' settings, Apps, Installed apps. Nothing was changed.'
+    else if RegQueryStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion) and StrToVersion(KnownVersion, Old) and
+            StrToVersion('{#WindowsVersion}', New) and (ComparePackedVersion(Old, New) > 0) then
+      Result := 'A newer version is already installed: ' + KnownVersion + #13#10 + #13#10 +
+        'If you want the older one, remove the newer one first. Nothing was changed.';
+  end else if DirExists(Folder) and not IsEmpty(Folder) then
+    Result := 'There are already other files in this folder:' + #13#10 + Folder + #13#10 + #13#10 +
+      'Move them somewhere else or choose another folder, then try again. Nothing was changed.';
+end;
+
+{ What this returns is shown, and nothing is installed. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := FolderTrouble;
+  if Result = '' then Result := FileInTheWay;
+  if Result <> '' then Exit;
+  { Left over when the computer went off: between the two renames, or during copying or cleaning up. }
+  if not DirExists(Part('')) and DirExists(Part('.old')) then RenameFile(Part('.old'), Part(''));
+  Result := StopAll;
+  if (Result = '') and DirExists(Part('')) then begin
+    { There and back: the proof that nothing runs, before anything is copied. }
+    DelTree(Part('.old'), True, True, True);
+    if not MoveAside then
+      Result := IN_USE
+    else
+      RenameSoon(Part('.old'), Part(''));
+    if not DirExists(Part('')) then
+      Result := 'Windows did not give the folder of Voice Broker its name back.' + #13#10 + #13#10 +
+        'Rename the folder yourself from program.old to program:' + #13#10 + ExpandConstant('{app}');
+  end;
+  if Result = '' then
+    DelTree(Part('.new'), True, True, True)
+  else
+    StartAgain;
+end;
+
+{ Whether the program in its place can load all of its parts. }
+function Loads: Boolean;
+var
+  Code: Integer;
+begin
+#ifdef Broken
+  DeleteFile(Part('\python\Lib\site-packages\voice_broker\server.py'));
+#endif
+  Result := Exec(Part('\python\python.exe'), '-I -c "import voice_broker.server, voice_broker.dashboard, voice_broker.mcp_adapter"',
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then Log('The new version does not load');
+  if Result then begin
+    { Also what is only used later has to be there, and be what was packed. }
+    Result := Exec(Part('\python\python.exe'), '-I "' + Part('\check.py') + '"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+    if not Result then Log('Files of the new version are missing or damaged');
+  end;
+end;
+
+{ The new program takes the place of the old one. False if everything is as it was before. }
+function ChangeOver: Boolean;
+var
+  Old, Free: Boolean;
+begin
+  Result := False;
+  Old := DirExists(Part(''));
+  Free := True;
+  if Old then begin
+    Running(True);                                         { an assistant may have connected again }
+    Free := MoveAside;
+    if not Free and DirExists(Part('')) then Exit;
+  end;
+  Result := Free and RenameSoon(Part('.new'), Part('')) and Loads;
+  if Result or not Old then Exit;
+  if DirExists(Part('')) then RenameSoon(Part(''), Part('.new'));
+  if not RenameSoon(Part('.old'), Part('')) then
+    SuppressibleMsgBox('The old version could not be put back. Voice Broker does not work right now. Your settings and records were not touched.' + #13#10 + #13#10 +
+      'Restart the computer, then run this installer again.', mbError, MB_OK, IDOK);
+end;
+
+{ A first installation that didn't work leaves nothing that could be opened. }
+procedure TakeBack;
+begin
+  Log('Taking the first installation back');
+  RemoveIcon('{userprograms}');
+  RemoveIcon('{userdesktop}');
+  DelTree(Part(''), True, True, True);
+  DelTree(Part('.new'), True, True, True);
+  SuppressibleMsgBox('Voice Broker could not be installed: some of its files are missing or damaged. Nothing was started.' + #13#10 + #13#10 +
+    'A virus scanner may have taken them. Look at what it says, then run this installer again.', mbError, MB_OK, IDOK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Update: Boolean;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Finished := True;
+  Update := DirExists(Part(''));
+  if ChangeOver then begin
+    DelTree(Part('.old'), True, True, True);
+    if not StartAgain then
+      SuppressibleMsgBox('Voice Broker is updated, but it did not start again.' + #13#10 + #13#10 + 'Open it to see why.', mbInformation, MB_OK, IDOK);
+    Exit;
+  end;
+  ExitCode := NOT_FINISHED;
+  if not Update then
+    TakeBack
+  else begin
+    DelTree(Part('.new'), True, True, True);
+    if KnownVersion <> '' then RegWriteStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion);
+    StartAgain;
+    SuppressibleMsgBox('The new version could not take its place, so the version from before is still there. Your settings are the same.' + #13#10 + #13#10 +
+      'Close Codex, Hermes and other assistants, then run this installer again.', mbError, MB_OK, IDOK);
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := ExitCode;
+end;
+
+{ Always called at the end, also after an error or a cancel. The old program was never away. }
+procedure DeinitializeSetup;
+begin
+  if not Finished and WasRunning then StartAgain;
+end;
+
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 var
   Icons, Existing, Starts: String;
@@ -479,7 +520,20 @@ end;
 
 { The summary fits, so it needs no bars. Only the longer one before an update may need one, with a large font. }
 procedure CurPageChanged(CurPageID: Integer);
+var
+  I: Integer;
 begin
+  if (CurPageID = wpFinished) and (ExitCode <> 0) then begin
+    { It has just been told why. This page must not say that all went well. }
+    WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker was not installed';
+    WizardForm.FinishedLabel.Caption := 'Nothing new is on this computer. Your settings are the same.';
+    if DirExists(Part('')) then begin
+      WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker was not updated';
+      WizardForm.FinishedLabel.Caption := 'The version from before is still there. Your settings are the same.';
+    end;
+    for I := 0 to WizardForm.RunList.Items.Count - 1 do WizardForm.RunList.Checked[I] := False;
+    WizardForm.RunList.Visible := False;
+  end;
   if CurPageID <> wpReady then Exit;
   WizardForm.ReadyMemo.WordWrap := True;
   if FileExists(Part('\python\python.exe')) then
@@ -508,7 +562,8 @@ var
   Code: Integer;
 begin
   if CurUninstallStep = usUninstall then begin
-    Trouble := StopAll;
+    Trouble := FileInTheWay;
+    if Trouble = '' then Trouble := StopAll;
     if (Trouble = '') and DirExists(Part('')) then begin
       DelTree(Part('.old'), True, True, True);
       { From here on nothing of it runs, and nothing of it can start. }
