@@ -53,8 +53,7 @@ let token = "",
   lost = false,
   halted = false,
   again = null,
-  toastTimer,
-  themeOverride;
+  toastTimer;
 const setup = { workspace: "", ntfy: "", approval: "", topic: "", agents: [] };
 if (!demo) {
   token = location.hash.slice(1) || sessionStorage.getItem("voiceSession") || "";
@@ -606,11 +605,9 @@ function diagnostics() {
 
 // -- showing it -----------------------------------------------------------------------------------
 function theme() {
-  const v = themeOverride || draft?.appearance || "system";
+  const v = draft?.appearance || "system";
   const dark = v === "dark" || (v === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.classList.toggle("dark", dark);
-  $("#theme").textContent = dark ? "Light mode" : "Dark mode";
-  $("#theme").setAttribute("aria-label", dark ? "Switch to light" : "Switch to dark");
 }
 function service() {
   const [head, sub] = stateLine();
@@ -691,7 +688,6 @@ async function leave() {
   if (!dirty()) return true;
   if (!(await confirmAction("Leave without saving?", "Your changes on this page are lost. What was saved before stays.", "Leave", true))) return false;
   draft = { ...s.prefs };
-  themeOverride = null;
   return true;
 }
 async function go(id) {
@@ -817,7 +813,6 @@ async function act(id, seen = s?.stop) {
   }
   if (id === "reset") {
     draft = { ...s.prefs };
-    themeOverride = null;
     return render(false);
   }
   if (id === "save" || id === "apply") {
@@ -835,7 +830,6 @@ async function act(id, seen = s?.stop) {
     Object.assign(draft, Object.fromEntries(later));
     changes = null;
     profile = "";
-    themeOverride = null;
     render(false);
     if (result.trouble) throw new Trouble(result.trouble);
     return toast(demo ? "Saved in this preview only." : "Saved. What you changed under How it talks counts when your assistant connects again.");
@@ -953,10 +947,7 @@ document.addEventListener("input", (e) => {
     const options = s.schema[k];
     draft[k] = el.type === "checkbox" ? el.checked : el.tagName === "SELECT" ? options.find((o) => String(o) === el.value) : el.value;
     changed(k);
-    if (k === "appearance") {
-      themeOverride = null;
-      theme();
-    }
+    if (k === "appearance") theme();
     for (const choice of $$("[data-action^=preset-]")) {
       const preset = s.presets[choice.dataset.action.slice(7)];
       choice.setAttribute("aria-pressed", String(Object.keys(preset).every((name) => draft[name] === preset[name])));
@@ -1013,10 +1004,6 @@ window.addEventListener("beforeunload", (e) => {
     e.returnValue = true;
   }
 });
-$("#theme").onclick = () => {
-  themeOverride = document.documentElement.classList.contains("dark") ? "light" : "dark";
-  theme();
-};
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
 // Only an extra: whatever the browser does with a notice, the page itself is up to date by now.
 function notices(news) {
