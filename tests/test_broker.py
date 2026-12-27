@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import json
 import socket
 import sys
@@ -383,8 +384,11 @@ def test_the_phone_endpoint_limits_connections(world):
     try:
         second = socket.create_connection(("127.0.0.1", port))
         second.settimeout(3)
-        second.sendall(b"POST /decide HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
-        assert second.recv(100) == b""  # closed without an answer
+        answer = b""
+        with suppress(ConnectionError):  # a system may also say "reset" for what was closed unread
+            second.sendall(b"POST /decide HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
+            answer = second.recv(100)
+        assert answer == b""  # closed without an answer; one that stays open runs into the time limit
         second.close()
     finally:
         hog.close()
