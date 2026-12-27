@@ -660,18 +660,22 @@ var
   I: Integer;
 begin
   if (CurPageID = wpFinished) and (ExitCode <> 0) then begin
-    { It has just been told why. This page must not say that all went well. }
+    { It has just been told why. This page must not say that all went well, and it stays, so it also says what to do. }
     WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker was not installed';
-    WizardForm.FinishedLabel.Caption := 'Nothing new is on this computer. Your settings are the same.';
+    WizardForm.FinishedLabel.Caption := 'Nothing new is on this computer. Your settings are the same.' + #13#10 + #13#10 +
+      'Look at what your virus scanner says.' + #13#10 + 'Then run this installer again.';
     if DirExists(Part('.old')) then begin
       WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker does not work right now';
-      WizardForm.FinishedLabel.Caption := 'Restart the computer, then run this installer again. Your settings are the same.';
+      WizardForm.FinishedLabel.Caption := 'Your settings are the same.' + #13#10 + #13#10 +
+        'Restart the computer.' + #13#10 + 'Then run this installer again.' + #13#10 + 'If Voice Broker ran before, open it and start it.';
     end else if DirExists(Part('')) then begin
       WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker was not updated';
-      WizardForm.FinishedLabel.Caption := 'The version from before is still there. Your settings are the same.';
+      WizardForm.FinishedLabel.Caption := 'The version from before is still there. Your settings are the same.' + #13#10 + #13#10 +
+        'Close Codex, Hermes and other assistants.' + #13#10 + 'Then run this installer again.';
     end;
     for I := 0 to WizardForm.RunList.Items.Count - 1 do WizardForm.RunList.Checked[I] := False;
     WizardForm.RunList.Visible := False;
+    WizardForm.FinishedLabel.Height := WizardForm.RunList.Top + WizardForm.RunList.Height - WizardForm.FinishedLabel.Top;
   end;
   if CurPageID <> wpReady then Exit;
   WizardForm.ReadyMemo.WordWrap := True;
