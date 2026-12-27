@@ -14,6 +14,7 @@ import zlib
 import pytest
 
 from voice_broker import dashboard, desktop, desktop_ipc as ipc, icon
+from voice_broker.problems import Said
 
 BASE = Path(__file__).resolve().parents[1]
 
@@ -83,10 +84,15 @@ def test_a_profile_that_lost_its_settings_is_left_alone(root, said, monkeypatch)
 
 def test_a_click_that_fails_hands_over_a_text_that_says_why(root, said, monkeypatch):
     def broken(*_, **__):
-        raise ValueError("The settings file is damaged")
+        raise Said("The settings file is damaged")
     monkeypatch.setattr(dashboard, "open_panel", broken)
     assert start(root) == 1
     assert len(said) == 1 and "The settings file is damaged" in said[0] and str(root) in said[0]
+
+
+def test_a_click_that_fails_never_repeats_what_python_says(root, said, monkeypatch):
+    monkeypatch.setattr(dashboard, "open_panel", lambda *_, **__: int("sample-topic"))
+    assert start(root) == 1 and "(ValueError)" in said[0] and "sample-topic" not in said[0]
 
 
 def test_an_unexpected_error_shows_its_kind_and_not_its_text(root, said, monkeypatch):
@@ -233,7 +239,7 @@ exec {sys.executable} -I -c "import sys; sys.version_info = {version}; exec(sys.
     done = subprocess.run(["sh", str(BASE / "desktop/Linux.sh")], env={"HOME": str(tmp_path), "PATH": str(tools)},
                           capture_output=True, text=True)
     assert done.returncode == 1 and ("Python 3.12 or newer" in done.stderr) == refused
-    assert ("python3-venv" in done.stderr) != refused and not (tmp_path / ".local").exists()
+    assert ("private folder" in done.stderr) != refused and "Nothing" in done.stderr and not (tmp_path / ".local").exists()
 
 
 def test_the_page_and_the_icon_show_the_same_logo():

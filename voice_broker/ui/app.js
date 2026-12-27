@@ -1,5 +1,6 @@
 "use strict";
-const $ = (q) => document.querySelector(q);
+const $ = (q, at = document) => at.querySelector(q);
+const $$ = (q, at = document) => [...at.querySelectorAll(q)];
 const esc = (s) =>
   String(s ?? "").replace(
     /[&<>"']/g,
@@ -8,67 +9,140 @@ const esc = (s) =>
 const demo = window.previewData;
 const nav = {
   home: "Overview",
+  phone: "Phone",
   agents: "Agents",
-  phone: "Phone & ntfy",
-  workflow: "Workflow",
-  alerts: "Notifications",
-  privacy: "Privacy & access",
-  transfer: "Transfer settings",
-  help: "Support",
+  limits: "Permissions",
+  alerts: "Reminders",
+  talk: "How it talks to you",
+  where: "What runs and where",
+  transfer: "Copy settings",
+  help: "Help",
 };
-const paths = {
-  home: "M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v6H3z M14 15h7v6h-7z",
-  agents: "M3 5h18v14H3z M7 9l3 3-3 3m6 0h4",
-  phone: "M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2 M11 18h2",
-  workflow: "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8M7 4h4v4H7zM13 10h4v4h-4zM9 16h4v4H9z",
-  alerts: "M6 10a6 6 0 1 1 12 0q0 5 2 7H4q2-2 2-7M10 20q2 3 4 0M12 2v2",
-  privacy: "M12 2 3.5 6v5Q4 18 12 22q8-4 8.5-11V6Z M8.5 11.5l2.5 2.5 5-5",
-  transfer: "M3 7h17m-4-4 4 4-4 4M21 17H4m4 4-4-4 4-4",
-  help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2M12 17v.2",
-  arrow: "M4 12h15m-6-6 6 6-6 6",
-  check: "M4 12l5 5L20 6",
-  moon: "M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z",
-  sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+const STEPS = { welcome: "Welcome", choose: "Agents and folder", phone: "Your phone", summary: "Summary", code: "Code from your phone", finish: "Done" };
+const FIELD_STEP = { agents: "choose", workspace: "choose", ntfy: "phone", topic: "phone", secret: "phone", approval: "phone" };
+const GUIDE = "https://github.com/FriedrichHi/voice-broker/blob/main/docs/setup-ui.md";
+const LINKS = {
+  git: ["Get Git", "https://git-scm.com/downloads"],
+  codex: ["Get Codex", "https://developers.openai.com/codex/cli"],
+  hermes: ["Get Hermes", "https://hermes-agent.nousresearch.com"],
+  phone: ["Get the app", "https://docs.ntfy.sh/subscribe/phone/"],
+  server: ["How to run one", GUIDE + "#optional-private-ntfy-server"],
+  address: ["What Tailscale is", "https://tailscale.com/kb/1151/what-is-tailscale"],
+  guide: ["Open the guide", GUIDE],
 };
-const icon = (key, size = 19) =>
-  `<svg aria-hidden="true" width="${size}" height="${size}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none" viewBox="0 0 24 24"><path d="${paths[key]}"/></svg>`;
-const art = `<svg class="art" aria-hidden="true" viewBox="0 0 342 213" fill="none" stroke="#1b5749" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-<ellipse cx="176" cy="187" rx="148" ry="12" fill="#70af98" opacity=".23" stroke="none"/>
-<circle cx="181" cy="109" r="95" fill="#93ccaf" opacity=".27" stroke="none"/>
-<path d="M37 67v-9q0-30 30-30h177q37 0 37 37v20" stroke="#639684" stroke-dasharray="3 7"/>
-<path d="M36 177V74q0-9 10-9h153q10 0 10 9v103" fill="#fafff8"/>
-<path d="M44 74h157v92H44z" fill="#1b5749"/>
-<path d="M18 175h207l-9 11H28z" fill="#b9ddc9"/><path d="M97 176h44l-3 4h-38z" fill="#fff"/>
-<path d="M60 92l8 6-8 6m14 0h11" stroke="#fff" stroke-width="3"/>
-<path d="M62 121h38m-38 12h66m-66 12h49" stroke="#83cfae" stroke-width="4"/>
-<rect x="144" y="15" width="69" height="45" rx="15" fill="#f8c779"/><path d="M158 36v4m7-10v15m7-21v27m7-18v9m7-14v19m7-15v10m7-6v3" stroke-width="3"/>
-<rect x="237" y="62" width="75" height="128" rx="14" fill="#76b69c"/><rect x="232" y="59" width="75" height="128" rx="14" fill="#fffdf7"/>
-<path d="M261 68h16M259 178h21" stroke-width="3"/>
-<rect x="241" y="89" width="57" height="65" rx="9" fill="#daf0e3" stroke="none"/>
-<circle cx="269" cy="113" r="16" fill="#17765e"/><path d="M262 113l5 5 10-11" stroke="#fff" stroke-width="3"/>
-<path d="M254 139h30m-25 6h20" stroke="#629c88" stroke-width="3"/>
-<path d="M11 103h12m-6-6v12M304 35h13m-6-6v12M93 41h9m-4-5v10" stroke="#5b9885"/>
-</svg>`;
+const away = (name) => `<a href="${LINKS[name][1]}" target="_blank" rel="noreferrer">${LINKS[name][0]}</a>`;
+const SLOW_MS = 8000;
 let token = "",
   page = "home",
   s,
   draft,
-  // The setup the server is waiting to confirm, as the server reported it. While it waits, the form
-  // is locked: what the page shows is what will be saved.
+  // The step of the first setup, or null when the settings pages are shown.
+  flow = null,
+  // The setup the server is waiting to confirm, as the server reported it. While it waits, nothing in it
+  // can be changed: what the page shows is what will be saved.
   pending = null,
-  method = "guided",
+  stopSeen = "", // the Stop that was there when the code was sent: starting after the setup ends that one and no other
+  secret = "", // the access token, only while the setup runs and only in this page's memory
+  checks = [],
   qr = null,
+  where = null,
+  log = null,
   profile = "",
   changes = null,
   busy = false,
   lost = false,
-  toastTimer,
-  themeOverride;
+  halted = false,
+  again = null,
+  toastTimer;
 const setup = { workspace: "", ntfy: "", approval: "", topic: "", agents: [] };
 if (!demo) {
   token = location.hash.slice(1) || sessionStorage.getItem("voiceSession") || "";
   history.replaceState(null, "", "/");
   sessionStorage.setItem("voiceSession", token);
+}
+
+// -- talking to the server, and saying what went wrong ----------------------------------------
+class Trouble extends Error {
+  constructor(problem) {
+    super(problem.what);
+    this.problem = problem;
+  }
+}
+// `kept` is said every time, by whoever knows it.
+const trouble = (what, todo, kept, more = {}) => new Trouble({ what, do: todo, kept, ...more });
+async function api(op, data = {}) {
+  if (demo) return window.previewCall(op, data);
+  let response, result;
+  try {
+    response = await fetch("/api", {
+      method: "POST",
+      headers: { "X-Voice-Session": token, "Content-Type": "application/json" },
+      body: JSON.stringify({ op, ...data }),
+    });
+    result = await response.json();
+  } catch {
+    throw trouble("This page lost its connection to Voice Broker's settings.", "Open Voice Broker again from the Start menu, the app menu, or with its icon.", "What you saved is still there. Voice Broker itself may still be running.");
+  }
+  if (!response.ok)
+    throw new Trouble(
+      result.problem || { what: "This page is no longer valid.", do: "Open Voice Broker again from the Start menu, the app menu, or with its icon.", kept: "What you saved is still there." },
+    );
+  return result;
+}
+const HELP_BUTTONS = {
+  again: () => button("try-again", "Try again"),
+  refresh: () => button("refresh", "Refresh"),
+  reload: () => button("reload", "Load the current settings"),
+  log: () => button("show-log", "Show the log"),
+  cancel: () => button("cancel", "Start over"),
+  start: () => button("start", "Start again"),
+};
+function problemHtml(p) {
+  const link = LINKS[(p.action || "").replace("get-", "")];
+  return (
+    `<div class="problem" role="group" aria-label="What went wrong"><strong tabindex="-1">${esc(p.what)}</strong>${p.kept ? `<p class="kept">${esc(p.kept)}</p>` : ""}${p.do ? `<p>${esc(p.do)}</p>` : ""}` +
+    (link ? `<p><a href="${link[1]}" target="_blank" rel="noreferrer">${link[0]}</a></p>` : "") +
+    (HELP_BUTTONS[p.action] ? controls(HELP_BUTTONS[p.action]()) : "") +
+    (p.detail
+      ? `<details><summary>Details for a report</summary><code>${esc(p.detail)}</code> ${button("copy-detail", "Copy", "quiet")}</details>`
+      : "") +
+    "</div>"
+  );
+}
+function clearProblem() {
+  for (const el of $$(".problem")) el.remove();
+  for (const el of $$("[data-described]")) {
+    el.removeAttribute("aria-invalid");
+    el.setAttribute("aria-describedby", el.dataset.described);
+    el.removeAttribute("data-described");
+  }
+}
+function showProblem(p) {
+  if (flow && FIELD_STEP[p.field] && FIELD_STEP[p.field] !== flow) {
+    flow = FIELD_STEP[p.field]; // back to the step where it can be put right
+    render();
+  }
+  clearProblem();
+  const box = document.createElement("div");
+  box.innerHTML = problemHtml(p);
+  const node = box.firstElementChild,
+    at = p.field && $(`[data-field="${p.field}"]`);
+  let input = null;
+  if (at) {
+    node.id = "problem";
+    at.append(node);
+    input = p.field === "file" ? $("[data-action=pick]", at) : $("input:not([type=checkbox]),select,textarea", at) || $("input", at);
+    if (input) {
+      input.dataset.described = input.getAttribute("aria-describedby") || "";
+      if (p.field !== "file") input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", (input.dataset.described + " problem").trim());
+      input.focus();
+    }
+  } else {
+    ($("#trouble") || $("#main")).prepend(node);
+  }
+  if (!input || document.activeElement !== input) $("strong", node).focus({ preventScroll: true });
+  node.scrollIntoView({ block: "nearest" });
 }
 function toast(msg) {
   clearTimeout(toastTimer);
@@ -76,505 +150,443 @@ function toast(msg) {
   $("#toast").textContent = msg;
   toastTimer = setTimeout(() => ($("#toast").hidden = true), 6500);
 }
-function confirmAction(title, text, label) {
+function confirmAction(title, text, label, risky = false) {
   const dialog = $("#modal");
   dialog.returnValue = "no";
-  $("#question").innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p>`;
+  $("#question").innerHTML = `<h2 id="ask">${esc(title)}</h2><p id="ask-more">${esc(text)}</p>`;
   $("#confirm").textContent = label;
+  $("#confirm").className = risky ? "danger" : "primary";
   dialog.showModal();
   return new Promise((resolve) => (dialog.onclose = () => resolve(dialog.returnValue === "yes")));
 }
-async function api(op, data = {}) {
-  if (demo) return window.previewCall(op, data);
-  const response = await fetch("/api", {
-    method: "POST",
-    headers: { "X-Voice-Session": token, "Content-Type": "application/json" },
-    body: JSON.stringify({ op, ...data }),
-  });
-  const result = await response.json();
-  if (!response.ok) throw Error(result.error || "Open Voice Broker again with its icon, or from the terminal.");
-  return result;
-}
+
+// -- small pieces --------------------------------------------------------------------------------
 const button = (id, text, kind = "", disabled = false) =>
-  `<button data-action="${id}" class="${kind}" ${disabled ? "disabled" : ""}>${text}</button>`;
+  `<button type="button" data-action="${id}" class="${kind}" ${disabled ? "disabled" : ""}>${text}</button>`;
 const link = (id, text, kind = "") => button("go-" + id, text, kind);
-const tip = (text, warn = false) => `<div class="tip ${warn ? "warn" : ""}">${text}</div>`;
-const title = (name, sub) => `<h1>${name}</h1><p>${sub}</p>`;
-const card = (name, sub, content) =>
-  `<section class="card"><h2>${name}</h2>${sub ? `<p>${sub}</p>` : ""}${content}</section>`;
-const row = (text, sub, control = "") =>
-  `<div class="step"><div><h3>${text}</h3><p>${sub}</p></div>${control}</div>`;
+const title = (name, sub = "") => `<h1 tabindex="-1">${name}</h1>${sub ? `<p class="lead">${sub}</p>` : ""}<div id="trouble"></div>`;
+const section = (name, sub, content) =>
+  `<section><h2>${name}</h2>${sub ? `<p>${sub}</p>` : ""}${content}</section>`;
+const row = (name, sub, control = "") =>
+  `<div class="row"><div><h3>${name}</h3>${sub ? `<p>${sub}</p>` : ""}</div>${control ? `<div class="control">${control}</div>` : ""}</div>`;
 const controls = (...buttons) => `<div class="actions">${buttons.join("")}</div>`;
-const badge = (text) => `<span class="pill">${esc(text)}</span>`;
-const grid = (...controls) => `<div class="grid">${controls.join("")}</div>`;
-const labels = {
-  appearance: "Appearance",
-  clock: "Clock",
-  preferred: "Preferred agent",
-  speech: "Spoken answers",
-  progress: "Progress updates",
-  readback: "Read back changes first",
-  clarify: "Clarify ambiguous requests",
-  continueChat: "Continue in text after a call",
-  window: "Suggested window",
-  renew: "When a window expires",
-  combine: "Group waiting requests",
-  cadence: "Remind every",
-  reminders: "Maximum reminders",
-  priority: "Window notice priority",
-  ceiling: "Maximum window",
-  expiry: "Approval timeout",
-  limit: "Approvals per hour",
-  namesOnly: "Require named sessions",
-  quiet: "Quiet hours (local)",
-  nudge: "Repeat waiting alerts",
-  retention: "Settled requests",
-  history: "Worker transcript",
-  memory: "Memory guidance",
-  events: "Desktop notifications",
-  codex: "Allow Codex",
-  hermes: "Allow Hermes",
-  codexModel: "Codex model",
-  hermesModel: "Hermes model",
-  effort: "Codex reasoning effort",
-  note: "Additional guidance for connected clients",
-};
-const names = {
-  "clear-on-end": "Clear on end",
-  openviking: "Use connected OpenViking",
-  frequent: "Frequently",
-  milestones: "At milestones",
-  completion: "On completion",
-  retain: "Keep",
-  off: "Off",
-  failures: "Failures only",
-  all: "All outcomes",
-  stop: "Stop steering",
-  ask: "Ask first",
-  codex: "Codex",
-  hermes: "Hermes",
-  true: "On",
-  false: "Off",
-};
-function pretty(k, v) {
-  if (k === "priority") return ["", "Minimum", "Low", "Normal", "High"][v];
-  if (["window", "ceiling", "expiry", "cadence"].includes(k)) return v ? v + " min" : "Off";
-  if (k === "retention") return v + (v === 1 ? " day" : " days");
-  return names[v] || String(v).replace(/^./, (c) => c.toUpperCase());
-}
-function field(k) {
-  const v = draft[k],
-    opts = s.schema[k],
-    id = `data-pref="${k}"`;
-  if (typeof v === "boolean")
-    return `<label class="check"><input ${id} type="checkbox" ${v ? "checked" : ""}>${labels[k]}</label>`;
-  let input;
-  if (k === "note") input = `<textarea ${id} maxlength="500">${esc(v)}</textarea>`;
-  else if (Array.isArray(opts))
-    input = `<select ${id}>${opts.map((a, i) => `<option value="${i}" ${a === v ? "selected" : ""}>${esc(pretty(k, a))}</option>`).join("")}</select>`;
-  else
-    input = `<input ${id} placeholder="${k === "quiet" ? "22:00-07:00" : "Use worker default"}" value="${esc(v)}">`;
-  return `<label>${labels[k]}${input}</label>`;
-}
-const fields = (...ks) => grid(...ks.map(field));
-const dirty = () => Object.keys(draft).some((k) => draft[k] !== s.prefs[k]);
-const save = () =>
-  controls(button("save", "Save settings", "primary"), button("reset", "Discard edits")) +
-  (s.online ? tip("Stop the broker before saving. Open windows close when it stops.") : "");
-function time(t, day = {}) {
-  return (
-    new Date(t * 1000).toLocaleString([], {
-      ...day,
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone: s.prefs.clock === "UTC" ? "UTC" : undefined,
-    }) + (s.prefs.clock === "UTC" ? " UTC" : "")
-  );
-}
-function activity() {
-  const rows = s.recent
-    .map((r) => row(esc(r.target), time(r.created) + " · Tier " + esc(r.tier), badge(r.state)))
-    .join("");
-  return card(
-    "Recent activity",
-    "The last 12 requests. Prompts and replies stay hidden.",
-    rows || tip("No requests yet."),
-  );
-}
-function overview() {
-  const steps = [
-    [
-      s.agents.length > 0,
-      "agents",
-      "Choose an agent",
-      s.agents.length
-        ? s.agents.map((a) => names[a]).join(" and ") + " · " + esc(s.workspace)
-        : "Connect Codex or Hermes to one Git repository.",
-    ],
-    [
-      !!s.phone,
-      "phone",
-      "Connect your phone",
-      s.phone ? "Private ntfy topic configured." : "Check your private ntfy topic and enter a test code.",
-    ],
-    [
-      !!s.keys.length,
-      "phone",
-      "Add a passkey",
-      s.keys.length
-        ? "Passkey registered on this profile."
-        : "Used by the passkey test. Coding sessions need a tap only.",
-    ],
-    [s.verified, "phone", "Test an approval", "Verify your passkey with a harmless request."],
+const mark = (text, kind = "") => `<span class="mark ${kind}">${esc(text)}</span>`;
+// Explanations open below the line they belong to, by mouse, touch or keyboard.
+const info = (about, text) => {
+  const id = "more-" + about.toLowerCase().replace(/[^a-z0-9]+/g, "-"); // the same each time, so that nothing looks new that isn't
+  return [
+    `<button type="button" class="info" aria-expanded="false" aria-controls="${id}" aria-label="More about: ${esc(about)}">i</button>`,
+    `<div class="more" id="${id}" hidden>${text}</div>`,
   ];
-  const complete = steps.filter((x) => x[0]).length;
-  const next = steps.find((x) => !x[0]);
-  const intro = next ? "Set up Voice Broker" : "Your broker";
-  const call = next
-    ? link(next[1], (complete ? "Continue setup" : "Get started") + " " + icon("arrow"), "primary")
-    : button("refresh", "Refresh status", "primary");
-  return (
-    `<section class="hero"><div><div class="eyebrow">${demo ? "Interactive preview" : "Personal workspace"}</div><h1>${intro}</h1><p>Guide a coding session from your phone. You decide what runs and when access ends.</p>${controls(call)}</div>${art}</section>` +
-    `<section class="card"><div class="row"><h2>Setup checklist</h2>${badge(complete + " of 4")}</div><div class="track">${steps.map((x) => `<i class="${x[0] ? "filled" : ""}"></i>`).join("")}</div>${steps.map(([ok, id, name, sub], i) => `<div class="step"><span class="number ${ok ? "done" : ""}">${ok ? icon("check") : i + 1}</span><div><h3>${name}</h3><p>${sub}</p></div>${link(id, ok ? "Review" : i === 0 ? "Choose" : i === 1 ? "Connect" : i === 2 ? "Add key" : "Test")}</div>`).join("")}</section>` +
-    `<section class="card strip">${icon("transfer", 23)}<div><strong>Moving to a new computer?</strong><br>Bring your preferences and pair this machine separately.</div>${link("transfer", "Transfer settings")}</section>` +
-    card(
-      "Live sessions",
-      "Refresh to check running turns and remaining windows.",
-      s.windows
-        .map((w) => row(esc(w.sessions.join(", ") || "All sessions"), "Until " + time(w.until)))
-        .join("") +
-        s.sessions.map((a) => row(esc(a.name), esc(a.agent), badge(a.status))).join("") +
-        (s.busy ? tip("The broker is busy, so windows may be open that this page can't show right now.", true) : "") +
-        (!s.busy && !s.windows.length && !s.sessions.length ? tip("No managed sessions or windows reported.") : "") +
-        controls(
-          button("refresh", "Refresh"),
-          s.windows.length || s.busy ? button("close", "Close all windows", "danger") : "",
+};
+function time(t, day = {}) {
+  return new Date(t * 1000).toLocaleString([], {
+    ...day,
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: s.prefs.clock === "UTC" ? "UTC" : undefined,
+    timeZoneName: s.prefs.clock === "UTC" ? "short" : undefined,
+  });
+}
+const DAY = { day: "numeric", month: "short", year: "numeric" };
+const fileSize = (n) => (n === null ? "" : n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1024 / 1024).toFixed(1) + " MB");
+const dirty = () => s && Object.keys(draft).some((k) => draft[k] !== s.prefs[k]);
+
+// On the overview the picture shows how things are. Off is also what this page shows when it can't tell.
+const way = () => picture(!s.online || s.busy || lost ? "off" : s.recent.some((r) => r.state === "pending") ? "waits" : "on");
+
+// -- settings ------------------------------------------------------------------------------------
+const same = (k, v) => v === firstChoice(k);
+const firstChoice = (k) => (Array.isArray(s.schema[k]) ? s.schema[k][0] : s.schema[k]);
+function pretty(k, v) {
+  const w = WORDS[k];
+  if (v === "") return k === "quiet" ? "None" : w.hint || "Empty";
+  if (typeof v === "boolean") return v ? "On" : "Off";
+  return w.values?.[v] ?? (w.show ? w.show(v) : String(v));
+}
+const hasList = (k) => k !== "quiet" && Array.isArray(s.schema[k]) && typeof s.schema[k][0] !== "boolean";
+function defaultLine(k) {
+  const v = draft[k];
+  if (same(k, v)) return hasList(k) ? "" : `<small>This is the default.</small>`; // a list marks its default itself
+  return `<small><b>Changed.</b> Default: ${esc(pretty(k, firstChoice(k)))}</small> ${button("default-" + k, "Use the default", "quiet")}`;
+}
+const riskOf = (k) => (WORDS[k].risk?.when.includes(draft[k]) ? `<p class="risk"><b>Good to know:</b> ${esc(WORDS[k].risk.text)}</p>` : "");
+function setting(k) {
+  const w = WORDS[k],
+    v = draft[k],
+    options = s.schema[k],
+    [open, more] = w.more ? info(w.name, `<p>${esc(w.more)}</p>`) : ["", ""],
+    common = `id="set-${k}" data-pref="${k}" aria-describedby="line-${k}"`;
+  let input;
+  if (k === "quiet") {
+    const [from, to] = v ? v.split("-") : ["", ""];
+    input = `<div class="times"><label for="quiet-from">From</label><input type="time" id="quiet-from" data-quiet value="${esc(from)}" aria-describedby="line-quiet"><label for="quiet-to">to</label><input type="time" id="quiet-to" data-quiet value="${esc(to)}" aria-describedby="line-quiet"></div>`;
+  } else if (Array.isArray(options) && typeof options[0] === "boolean")
+    input = `<input type="checkbox" role="switch" ${common} ${v ? "checked" : ""}>`;
+  else if (Array.isArray(options)) {
+    const sorted = options.every((o) => typeof o === "number") ? [...options].sort((a, b) => a - b) : options;
+    input = `<select ${common}>${sorted
+      .map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(pretty(k, o))}${same(k, o) ? " (default)" : ""}</option>`)
+      .join("")}</select>`;
+  } else if (k === "note") input = `<textarea ${common} maxlength="500" rows="4">${esc(v)}</textarea>`;
+  else input = `<input type="text" ${common} value="${esc(v)}" placeholder="${esc(w.hint || "")}" autocomplete="off" spellcheck="false">`;
+  const name = k === "quiet" ? `<h3>${esc(w.name)}</h3>` : `<label for="set-${k}">${esc(w.name)}</label>`;
+  return `<div class="row setting ${k === "note" ? "wide" : ""}" data-field="${k}"><div><div class="name">${name}${open}</div><p id="line-${k}">${esc(w.line)}</p>${more}<div data-risk="${k}">${riskOf(k)}</div><div class="default" data-default="${k}">${defaultLine(k)}</div></div><div class="control">${input}</div></div>`;
+}
+const settings = (...keys) => keys.map(setting).join("");
+let shown = "",
+  barShown = "";
+function saveBar() {
+  const bar = $("#save");
+  const n = s && !flow ? Object.keys(draft).filter((k) => draft[k] !== s.prefs[k]).length : 0;
+  bar.hidden = !n;
+  if (!n) return;
+  const html = `<div><strong>${n === 1 ? "1 change is" : n + " changes are"} not saved yet.</strong> <small>${s.online ? "Saving restarts Voice Broker. Open windows close." : ""}</small></div>${controls(button("reset", "Discard"), button("save", s.online ? "Save and restart" : "Save", "primary"))}`;
+  if (html !== barShown || !bar.firstChild) bar.innerHTML = barShown = html; // left alone while it says the same: somebody may be in it
+}
+
+// -- the first setup -------------------------------------------------------------------------------
+function stepper() {
+  const names = Object.keys(STEPS),
+    at = names.indexOf(flow);
+  return `<ol class="steps" aria-label="Setup">${names
+    .map((k, i) => `<li ${i === at ? 'aria-current="step"' : ""} class="${i < at ? "past" : ""}"><span>${STEPS[k]}</span>${i < at ? '<span class="sr"> done</span>' : ""}</li>`)
+    .join("")}</ol>`;
+}
+function textField(key, label, line, more, extra = "") {
+  const [open, box] = info(label, more);
+  const value = key === "secret" ? secret : setup[key];
+  return `<div class="field" data-field="${key}"><div class="name"><label for="in-${key}">${label}</label>${open}</div><p id="line-${key}">${line}</p>${box}<input id="in-${key}" type="${key === "secret" ? "password" : "text"}" data-setup="${key}" value="${esc(value)}" aria-describedby="line-${key}" autocomplete="off" autocapitalize="off" spellcheck="false" ${extra}></div>`;
+}
+const example = () => (s.platform === "win32" ? "C:\\Projects\\sample" : "/home/you/projects/sample");
+const flowScreens = {
+  welcome: () => {
+    const [open, more] = info("what needs your yes", "<p>Starting, messaging, ending or interrupting a session needs your yes. What the session then does, it does without asking again.</p>");
+    return `<h1 tabindex="-1">Ask in a chat.<br>Approve on your phone.<br>It gets done here.</h1>
+<p class="lead">Voice Broker is the part in the middle. It asks you before a coding session starts on this computer. ${open}</p>${more}
+<div id="trouble"></div>${picture("on")}
+<section><h2>What you need</h2><p>Four things. The first is looked up for you, the other three you get yourself. If words like server and Git are new to you, do this together with somebody who knows them.</p>
+${row("A coding agent and Git", `Codex or Hermes on this computer. The ChatGPT app or website alone isn't enough. Git keeps track of changes in your project folder.`, s.available.git && (s.available.codex || s.available.hermes) ? mark("Found", "good") : mark("Not found yet", "bad"))}
+${row("Your phone with the ntfy app", "ntfy is a free app that shows notifications from a server you choose.", away("phone"))}
+${row("An ntfy server with a login", "It passes the messages to your phone and has to keep strangers out. Without one nothing can reach your phone.", away("server"))}
+${row("A private web address for this computer", "So that your phone, and nobody else, can open the page where you approve. One way is Tailscale, on this computer and on your phone.", away("address"))}
+<p>The server takes the longest if you start from nothing. Phone, folder and agents are only saved once you enter a code from your phone, so you can stop at any point and start again later.</p></section>
+${controls(button("step-choose", "Set it up", "primary"), button("skip", "Look around first"))}`;
+  },
+  choose: () => {
+    const [open, more] = info("the project folder", "<p>Sessions are started for this folder and may change what is in it. Codex may write only there and in the folders for temporary files, Hermes gets a few file tools for it. Both also keep files of their own elsewhere. Use a copy you could do without, not your only one. Keep passwords and keys out of it. Git makes it possible to see and undo changes.</p>");
+    return `<h1 tabindex="-1">Which agent, and in which folder?</h1><p class="lead">Voice Broker starts these programs for you. They use the login you already have.</p><div id="trouble"></div>
+<fieldset data-field="agents"><legend>Agents</legend>${["codex", "hermes"]
+      .map((a) =>
+        row(
+          agentName[a],
+          s.available[a] ? "Found on this computer." : `Not found. <a href="${LINKS[a][1]}" target="_blank" rel="noreferrer">${LINKS[a][0]}</a>, then choose Look again.`,
+          `<label class="tick"><input type="checkbox" data-agent="${a}" ${setup.agents.includes(a) ? "checked" : ""} ${s.available[a] ? "" : "disabled"}> Use ${agentName[a]}</label>`,
         ),
-    ) +
-    activity()
-  );
+      )
+      .join("")}
+${row("Git", s.available.git ? "Found on this computer." : `Needed for the project folder. <a href="${LINKS.git[1]}" target="_blank" rel="noreferrer">${LINKS.git[0]}</a>, then choose Look again.`, s.available.git ? mark("Ready", "good") : mark("Missing", "bad"))}</fieldset>
+<div class="field" data-field="workspace"><div class="name"><label for="in-workspace">Project folder</label>${open}</div><p id="line-workspace">The full path of one folder that uses Git. Sessions are started for this folder.${s.platform === "win32" ? " In Explorer, open the folder, click into the address bar and copy what it shows." : ""}</p>${more}<input id="in-workspace" type="text" data-setup="workspace" value="${esc(setup.workspace)}" placeholder="${esc(example())}" aria-describedby="line-workspace" autocomplete="off" spellcheck="false"></div>
+${controls(button("step-welcome", "Back"), button("refresh", "Look again"), button("choose-done", "Next", "primary"))}`;
+  },
+  phone: () =>
+    `<h1 tabindex="-1">Connect your phone</h1><p class="lead">Two addresses and a token. Each one has an explanation behind the i.</p><div id="trouble"></div>
+<section><h2>Notifications</h2><p>Install the <a href="https://docs.ntfy.sh/subscribe/phone/" target="_blank" rel="noreferrer">ntfy app</a> on your phone, add your server and sign in there.</p>
+${textField("ntfy", "Address of your ntfy server", "For example https://notify.example.org", `<p>ntfy passes short messages from this computer to your phone. The server has to ask for a login, because whoever can read your messages can also approve requests. You can run your own: ${button("compose", "Download a starter file", "quiet")} and follow the guide: ${away("server")}.</p>`, 'inputmode="url"')}
+${textField("topic", "Topic", "The name of the channel your phone listens to. This one was made up for you.", "<p>A topic is like a channel. The name has to be the same here and in the app. Allow only your phone to read it. A name that is hard to guess is not enough by itself.</p>")}
+${controls(button("qr", "Show as QR code"), button("generate", "Make up a new name"))}
+${qr ? `<figure class="qr"><img src="${esc(qr.image)}" alt="QR code with the address of the topic"><figcaption>${esc(qr.url)}<br>Contains only this address, no token. If your camera opens a browser, type the name into the app instead.</figcaption></figure>` : ""}
+${textField("secret", "Access token", "A key that lets this computer send to the topic. You make it on your ntfy server. It usually starts with tk_.", `<p>Make a separate user on your ntfy server who may only write to this topic, and a token for that user. The guide has the commands: ${away("server")}. The token is saved on this computer, in a file only you can read. It is only used to sign in to that server, never shown again, and never part of the file under Copy settings.</p>`)}</section>
+<section><h2>Your approval page</h2>
+${textField("approval", "Private address of this computer", "The address your phone opens to approve. For example https://phone.example.org", `<p>Your phone needs a protected way to this computer, and nobody else should have it. One way is Tailscale, a private network between your own devices. Install it here and on your phone, then run this command on this computer: <code>tailscale serve --bg ${port()}</code> It shows you the address to enter here. Any other private address works too, if it leads to port ${port()} on this computer. Never forward the address of this settings page.</p>`, 'inputmode="url"')}</section>
+${controls(button("step-choose", "Back"), button("phone-done", "Next", "primary"))}`,
+  summary: () => {
+    const list = setup.agents.map((a) => agentName[a]).join(" and ");
+    return `<h1 tabindex="-1">Before anything is saved</h1><p class="lead">Read this once. The next step checks the programs, the folder and the server, and sends a code to your phone.</p><div id="trouble"></div>
+<dl class="facts"><dt>Agents</dt><dd>${esc(list)}</dd><dt>Sessions work in</dt><dd class="path">${esc(setup.workspace)}</dd><dt>Messages go to</dt><dd class="path">${esc(setup.ntfy)}, topic ${esc(setup.topic)}</dd><dt>You approve at</dt><dd class="path">${esc(setup.approval)}</dd>
+<dt>Saved on this computer</dt><dd>These choices and the access token, in a folder only you can read.</dd>
+<dt>Leaves this computer</dt><dd>Each request that needs your yes goes to your ntfy server and to your phone, with the text of the task. A long text is shortened there and complete on the approval page. Your tasks, the files that Codex or Hermes read and their answers go to the company that runs the model. Choose a folder without anything that must not go there.</dd>
+<dt>Who can approve</dt><dd>Everybody who can read the topic on your ntfy server. Allow only your phone to read it.</dd>
+<dt>Works while</dt><dd>This computer is switched on, awake and online.</dd>
+<dt>Starts by itself</dt><dd>${STARTS.includes(where?.autostart) ? "Yes, that is switched on already." : where?.autostart === "off" ? "Not unless you switch it on." : "This page can't tell. Look under What runs and where."}</dd>
+<dt>Runs without asking you</dt><dd>Asking whether Voice Broker is there, listing sessions, reading their answers, and closing windows. Starting, messaging and ending take your tap, or a permission window: a time you allow with one tap, in which it need not ask each time. Interrupting always takes your tap.</dd></dl>
+${progress()}
+${busy ? (checks.at(-1)?.state === "running" ? "<p>The code is on its way.</p>" : controls(button("halt", "Stop checking"))) : controls(button("step-phone", "Back"), button("send", "Check and send a code", "primary"))}`;
+  },
+  code: () =>
+    pending
+      ? `<h1 tabindex="-1">Enter the code from your phone</h1><p class="lead">It came as a message from Voice Broker setup. It works for five minutes.</p><div id="trouble"></div>
+<div class="field code" data-field="code"><div class="name"><label for="code">Six digits</label></div><p id="line-code">${demo ? "In this preview the code is 123456." : "No message? Check that the app is signed in and listens to exactly this topic."}</p><input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" aria-describedby="line-code"></div>
+<section><h2>This will be saved</h2><dl class="facts"><dt>Agents</dt><dd>${esc(pending.agents.map((a) => agentName[a] || a).join(" and "))}</dd><dt>Folder</dt><dd class="path">${esc(pending.workspace)}</dd><dt>Messages go to</dt><dd class="path">${esc(pending.ntfy)}, topic ${esc(pending.topic)}</dd><dt>You approve at</dt><dd class="path">${esc(pending.approval)}</dd><dt>Programs</dt><dd class="path">${Object.entries(pending.programs)
+          .map(([name, path]) => esc((agentName[name] || name) + ": " + path))
+          .join("<br>")}</dd></dl></section>
+${progress()}${controls(button("cancel", "Start over"), button("pair", "Save and start", "primary"))}`
+      : flowScreens.summary(),
+  finish: () =>
+    `<h1 tabindex="-1">${s.online ? "Set up, and running" : "Your setup is saved"}</h1><p class="lead">${s.online ? "The code reached your phone, and Voice Broker is running. Send a test below to see whether your phone also reaches this computer. It works while this computer is switched on, awake and online." : "The code reached your phone. Voice Broker isn't running yet."}</p><div id="trouble"></div>${way()}
+${s.online ? "" : controls(button("start", "Start Voice Broker", "primary"))}
+<section><h2>One more step: tell your assistant</h2><p>Your assistant is the chat you ask in. It has to know that Voice Broker is there. Copy the text for the program you use into its settings file, then restart that program.</p>${clients()}</section>
+<section><h2>Try it</h2>${row("Send a test request to your phone", "It does nothing, whether you approve it or not.", button("tap", "Send a test", "", !s.online))}${autostartRow()}</section>
+${controls(button("flow-done", "Go to the overview", "primary"))}`,
+};
+const port = () => esc(s.port || "8790");
+function progress() {
+  if (!checks.length) return "";
+  const words = { done: "Done", running: "Working on it", waiting: "Waiting", failed: "Stopped here" };
+  return `<ol class="checks">${checks.map((c) => `<li class="${c.state}"><strong>${esc(c.name)}</strong> <span>${words[c.state]}</span>${c.slow ? `<small>${esc(c.slow)}</small>` : ""}</li>`).join("")}</ol>`;
 }
-function textInput(key, label, placeholder) {
-  return `<label>${label}<input data-setup="${key}" value="${esc((pending || setup)[key])}" ${pending ? "disabled" : ""} placeholder="${placeholder}" autocomplete="off" spellcheck="false"></label>`;
+// Runs named steps one after the other. A step is only called done when it is. The last part of a step is what
+// was entered for it: when somebody tries again, a step that went well with the same entries isn't repeated.
+let passed = {};
+async function runSteps(steps) {
+  halted = false;
+  checks = steps.map(([name]) => ({ name, state: "waiting" }));
+  for (const [i, [name, slow, fn, given]] of steps.entries()) {
+    if (halted) {
+      checks = [];
+      render();
+      throw trouble("You stopped the check.", "Choose Check and send a code when you want to go on.", "Nothing was saved.");
+    }
+    const entries = given && JSON.stringify(given);
+    if (entries && passed[name] === entries) {
+      checks[i].state = "done";
+      continue;
+    }
+    checks[i].state = "running";
+    $("#progress").textContent = `Step ${i + 1} of ${checks.length}: ${checks[i].name}`;
+    render(false);
+    const timer = setTimeout(() => {
+      checks[i].slow = slow;
+      render(false);
+    }, SLOW_MS);
+    try {
+      await fn();
+      passed[name] = entries;
+      checks[i].state = "done";
+      if (i === checks.length - 1) $("#progress").textContent = "All steps are done.";
+      checks[i].slow = "";
+    } catch (e) {
+      checks[i].state = "failed";
+      checks[i].slow = "";
+      render(false);
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  render(false);
 }
-function agents() {
-  return (
-    title(
-      "Agents",
-      "Choose the tools this machine can use. Check each CLI login and billing route separately.",
-    ) +
-    (s.phone
-      ? card(
-          "Connected agents",
-          esc(s.workspace),
-          grid(...s.agents.map(field)) +
-            s.missing
-              .map((n) =>
-                tip(
-                  names[n]
-                    ? `The ${names[n]} program saved at setup is missing. ${s.prefs[n] ? "The broker will not start until you reinstall it there or switch it off." : "It is switched off, so nothing depends on it."}`
-                    : "The Git program saved at setup is missing. The broker will not start without it.",
-                  n === "git" || s.prefs[n],
-                ),
-              )
-              .join(""),
-        )
-      : card(
-          "Choose your tools",
-          "Discovery checks for command-line programs on this computer.",
-          ["codex", "hermes"]
-            .map((a) =>
-              row(
-                names[a],
-                s.available[a] ? "Found on PATH" : "Install the native CLI, then reopen settings.",
-                `<label class="check"><input type="checkbox" data-agent="${a}" ${(pending || setup).agents.includes(a) ? "checked" : ""} ${!s.available[a] || pending ? "disabled" : ""}>Use ${names[a]}</label>`,
-              ),
-            )
-            .join("") +
-            tip(
-              "Use a disposable local checkout with a real .git directory. Keep credentials, runtimes and your profile outside it.",
-            ) +
-            grid(
-              textInput(
-                "workspace",
-                "Repository folder",
-                s.platform === "win32" ? "C:\\Projects\\sample" : "/path/to/repository",
-              ),
-              `<p>${s.available.git ? "Git detected" : "Git is missing from PATH."} Choices are saved when you verify your phone.</p>`,
-            ) +
-            (pending ? tip("A code was sent for this setup. To change anything, choose Start over on the phone page.") : "") +
-            controls(
-              button("next", (pending ? "Back to the code " : "Continue to phone ") + icon("arrow"), "primary"),
-              button("refresh", "Check again"),
-            ),
-        )) +
-    card(
-      "Model preferences",
-      "Optional model IDs use the existing provider and login. Check model availability before changing them.",
-      fields("codexModel", "hermesModel", "effort", "preferred") + save(),
-    ) +
-    card(
-      "Connect an MCP client",
-      "Merge the matching block into your client settings. Keep Hermes untrusted and restart the app. Test desktop.status in a fresh conversation.",
-      s.clients
-        .map(
-          (v, i) =>
-            `<details><summary>${i ? "Hermes · YAML" : "Codex · TOML"}</summary><pre>${esc(v)}</pre>${controls(button("copy-" + i, "Copy block"))}</details>`,
-        )
-        .join(""),
-    )
+
+// -- pages ---------------------------------------------------------------------------------------
+const stateLine = () =>
+  lost
+    ? ["Connection lost", "This page no longer knows whether Voice Broker runs. Open Voice Broker again from the Start menu, the app menu, or with its icon."]
+    : s.busy
+      ? ["Not answering right now", "It runs, but is busy. This page asks again in a few seconds."]
+      : s.stopping
+        ? ["Stopping", "It is finishing something. No new request gets through."]
+        : s.online
+        ? ["Running", (s.since ? "Since " + time(s.since, DAY) + ". " : "") + "Your assistants can ask it."]
+        : [s.stopped ? "Stopped" : "Not running", (s.stopped ? "You stopped it. " : "") + "No request gets through."];
+const activity = () =>
+  section(
+    "Recent requests",
+    "The last 12. The text of a task isn't shown here.",
+    s.recent.length
+      ? s.recent.map((r) => row(esc(requestName(r.target)), time(r.created, DAY), mark(OUTCOMES[r.state] || r.state, ["failed", "interrupted", "refused"].includes(r.state) ? "bad" : r.state === "done" ? "good" : ""))).join("")
+      : '<p class="empty">Nothing was asked yet.</p>',
   );
-}
-function phone() {
-  let top = title(
-    "Phone & ntfy",
-    "Notifications reach your phone through ntfy. Your broker checks every decision.",
-  );
-  if (s.phone)
+const clients = () =>
+  s.clients
+    .map((v, i) => {
+      const name = i ? "Hermes" : "Codex";
+      return `<details class="client" ${s.agents.length === 1 && s.agents[0] === name.toLowerCase() ? "open" : ""}><summary>${name}</summary><p>${i ? "Add this to Hermes's settings file. If there is a line mcp_servers: already, leave ours out and put the rest below that one. Keep the line “trust: untrusted” as it is." : `Add this to the end of this file: <span class="path">${s.platform === "win32" ? "%USERPROFILE%\\.codex\\config.toml" : "~/.codex/config.toml"}</span>`}</p><pre tabindex="0">${esc(v)}</pre>${controls(button("copy-" + i, "Copy the text"))}</details>`;
+    })
+    .join("") + "<p>Then ask your assistant: “Use voice-broker and check desktop.status.” It should answer “Desktop broker ready”.</p>";
+const STARTS = ["on", "task", "both", "perhaps"];
+const autostartRow = () => {
+  const now = where?.autostart,
+    script = "The script from the source code set this up, so it is changed there: .\\desktop\\Windows.ps1 unlogin",
+    foreign = { task: "On. " + script, unknown: "Windows doesn't say right now whether it starts by itself.", other: "Something else uses this start entry, perhaps Voice Broker with other settings. Look in your system's settings for startup apps." }[now],
+    line = {
+      on: "On. It starts when you sign in.",
+      both: "On twice: here, and through the script. Switching it off here leaves the other. " + script,
+      perhaps: "On. Windows doesn't say right now whether the script from the source code starts it too.",
+    }[now],
+    [open, more] = info("starting with this computer", "<p>With this on, Voice Broker starts when you sign in and waits for requests. What needs your approval stays the same. If you stop it on this page, it stays off until you start it again.</p>");
+  return `<div class="row setting" data-field="autostart"><div><div class="name"><label for="autostart">Start with this computer</label>${open}</div><p id="line-autostart">${foreign || line || (where ? "Off until you switch it on." : "This page can't tell right now.")}</p>${more}</div><div class="control"><input type="checkbox" role="switch" id="autostart" data-autostart aria-describedby="line-autostart" ${STARTS.includes(now) ? "checked" : ""} ${where && !foreign ? "" : "disabled"}></div></div>`;
+};
+const pages = {
+  home() {
+    const [head, sub] = stateLine();
+    const connected = s.recent.some((r) => !["desktop.check", "desktop.verify"].includes(r.target));
+    const todo = s.phone
+      ? [connected || ["Tell your assistant about Voice Broker", "Your assistant is the chat you ask in, today Codex or Hermes. Copy a few lines into its settings file.", link("agents", "Show me")]].filter(Array.isArray)
+      : [["Connect your phone", "Your assistant is the chat you ask in, today Codex or Hermes. Until your phone is connected, it can only ask whether Voice Broker is there.", button("step-welcome", "Set it up", "primary")]];
     return (
-      top +
-      card(
-        "Paired topic",
-        esc(s.phone.ntfy) + " · " + esc(s.phone.topic),
-        tip("Approval origin · " + esc(s.phone.approval)) +
-          (!s.online ? controls(button("start", "Start broker", "primary")) : ""),
+      title({ Running: "Voice Broker is running", Stopped: "Voice Broker is stopped", "Not running": "Voice Broker isn't running", Stopping: "Voice Broker is stopping" }[head] || esc(head), esc(sub)) +
+      way() +
+      controls(
+        s.online ? button("stop", "Stop Voice Broker", "danger") : button("start", s.stopped ? "Start again" : "Start Voice Broker", "primary", s.stopping),
+        button("refresh", "Refresh"),
       ) +
-      card(
-        "Passkeys",
-        "Open the enrolment link on your phone within 15 minutes. Keep it private.",
-        s.keys
-          .map((k) =>
-            row("Device · " + esc(k.prefix), "Added " + new Date(k.created * 1000).toLocaleDateString()),
-          )
-          .join("") +
-          controls(
-            button("enrol", "Send enrolment link", "primary", !s.online),
-            button("refresh", "Refresh devices"),
-          ) +
-          tip("Use voice-desktop devices and voice-desktop remove ID locally to revoke a device."),
-      ) +
-      card(
-        "Test phone controls",
-        "Try declining a tap first. Then confirm a passkey request. Neither test runs an agent.",
-        controls(
-          button("tap", "Test tap", "", !s.online),
-          button("verify", "Test passkey", "primary", !s.online || !s.keys.length),
-          button("refresh", "Check results"),
-        ),
+      (todo.length ? section("Still to do", "", todo.map((t) => row(...t)).join("")) : "") +
+      section(
+        "Open now",
+        "Permission windows, in which your assistant need not ask each time, and sessions.",
+        s.windows.map((w) => row(w.sessions.length ? "Window for " + esc(w.sessions.join(", ")) : "Window for all sessions", "Open until " + time(w.until))).join("") +
+          s.sessions.map((a) => row(esc(a.name), esc(agentName[a.agent] || a.agent), mark(SESSION[a.status] || a.status))).join("") +
+          (s.busy ? '<p class="risk">Voice Broker is busy, so windows may be open that this page can\'t show right now.</p>' : "") +
+          (!s.busy && !s.windows.length && !s.sessions.length ? '<p class="empty">No window and no session is open.</p>' : "") +
+          (s.windows.length || s.busy ? controls(button("close", "Close all windows", "danger")) : ""),
       ) +
       activity()
     );
-  if (pending)
+  },
+  phone() {
+    if (!s.phone)
+      return (
+        title("Phone", "Your phone isn't connected yet. Without it nothing on this computer can be started or changed through Voice Broker.") +
+        controls(button("step-welcome", "Set it up", "primary"))
+      );
+    const [open, more] = info("passkeys", "<p>A passkey is your phone's own way to prove that it is you, with a fingerprint, your face or a code. In this version no real action needs your passkey, a tap is enough. Only the passkey test asks for it, and adding another passkey needs one you already have.</p>");
     return (
-      top +
-      card(
-        "Check your phone",
-        demo
-          ? "Use 123456 for this simulation."
-          : "Enter the six-digit code within five minutes. Five attempts are allowed.",
-        grid(
-          '<label>Verification code<input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>',
-        ) +
-          tip(
-            "Will save " +
-              esc(pending.agents.map((a) => names[a] || a).join(" + ")) +
-              " for <strong>" +
-              esc(pending.workspace) +
-              "</strong> and pair " +
-              esc(pending.ntfy) +
-              "/" +
-              esc(pending.topic) +
-              " with " +
-              esc(pending.approval) +
-              ". Programs: " +
-              esc(
-                Object.entries(pending.programs)
-                  .map(([name, path]) => name + " at " + path)
-                  .join(", "),
-              ) +
-              ".",
-          ) +
-          controls(button("pair", "Verify and save", "primary"), button("cancel", "Start over")),
-      )
+      title("Phone", "How requests reach you, and a way to try it.") +
+      section(
+        "Connection",
+        "Saved once, when you entered the code. For another phone connection or folder, set up a new profile. The guide says how.",
+        `<dl class="facts"><dt>Messages go to</dt><dd class="path">${esc(s.phone.ntfy)}, topic ${esc(s.phone.topic)}</dd><dt>You approve at</dt><dd class="path">${esc(s.phone.approval)}</dd></dl>`,
+      ) +
+      section(
+        "Try it",
+        s.online ? "These requests do nothing, whether you approve them or not." : "Start Voice Broker first, then you can try it.",
+        row("Test request", "Approve it or say no. The result appears under Recent requests.", button("tap", "Send a test", "", !s.online)) +
+          row("Passkey test", s.keys.length ? "Asks for your fingerprint, face or code." : "Add a passkey first.", button("verify", "Test the passkey", "", !s.online || !s.keys.length)),
+      ) +
+      `<section data-field="passkeys"><div class="name"><h2>Passkeys</h2>${open}</div>${more}` +
+      (s.keys.length
+        ? s.keys.map((k) => row("Passkey " + esc(k.prefix), "Added " + new Date(k.created * 1000).toLocaleDateString())).join("")
+        : '<p class="empty">No passkey yet.</p>') +
+      controls(button("enrol", "Send a link to add one", "", !s.online), button("refresh", "Refresh")) +
+      `<p>The link works once, for 15 minutes. To remove a passkey, type this in a terminal, then the same with remove and the ID it shows instead of devices:</p><pre tabindex="0">${esc(s.command)} devices</pre></section>` +
+      activity()
     );
-  const choices = [
-    ["guided", "Guided setup", "Walk through the phone app."],
-    ["existing", "Existing topic", "Use your private server."],
-    ["host", "Self-host", "Get a Compose file."],
-  ];
-  return (
-    top +
-    card(
-      "Choose a setup path",
-      "You can skip this step and use status checks only.",
-      controls(
-        ...choices.map(
-          ([id, n, sub]) =>
-            `<button class="choice" data-action="method-${id}" aria-pressed="${method === id}">${n}<small>${sub}</small></button>`,
-        ),
+  },
+  agents() {
+    return (
+      title("Agents", "The programs that do the work in a session. They use the login you already have.") +
+      (s.phone
+        ? `<section data-field="agents"><h2>In use</h2><p>Sessions are started for <span class="path">${esc(s.workspace)}</span></p>${settings(...s.agents)}${s.missing
+            .map((n) => `<p class="risk">${n === "git" || s.prefs[n] ? `<b>${esc(agentName[n])} is missing.</b> Voice Broker can't start until it is installed where it was${n === "git" ? "" : ", or switched off here"}.` : `${esc(agentName[n])} is missing, but it is switched off, so nothing depends on it.`}</p>`)
+            .join("")}</section>`
+        : section("None yet", "You choose them when you connect your phone.", controls(button("step-welcome", "Set it up", "primary")))) +
+      section("Tell your assistant about Voice Broker", "Copy the text for the program you use into its settings file, then restart that program.", clients()) +
+      section("Models", "Only if you want something other than the usual choice.", settings("codexModel", "effort", "hermesModel", "preferred"))
+    );
+  },
+  limits() {
+    return (
+      title("Permissions", "What your assistant may do without asking each time, and how often it may ask. These settings are never copied to or from another computer.") +
+      section("Always the same", "", `<dl class="facts"><dt>Runs at once</dt><dd>Asking whether Voice Broker is there, listing sessions, reading answers, closing windows.</dd><dt>Takes your tap</dt><dd>Starting, messaging, interrupting and ending a session, and opening a window.</dd><dt>Never in a window</dt><dd>Interrupting. That always asks you.</dd></dl>`) +
+      section("Windows", "", settings("ceiling", "namesOnly")) +
+      section("Requests", "", settings("expiry", "limit")) +
+      section("What is kept", "Two of three records can be shortened here. The audit file can't.", settings("retention", "history") + controls(link("where", "See all files")))
+    );
+  },
+  alerts() {
+    return (
+      title("Reminders", "How your phone gets your attention while a request waits.") +
+      section("While a request waits", draft.cadence >= draft.expiry ? `<b>Good to know:</b> requests run out after ${esc(pretty("expiry", draft.expiry))}, so the first reminder would come too late.` : "", settings("nudge", "cadence", "reminders", "combine", "quiet")) +
+      section("Notices", "", settings("priority", "events") + (window.Notification?.permission === "granted" || demo ? "" : controls(button("permission", "Allow notices in this browser"))))
+    );
+  },
+  talk() {
+    const [open, more] = info("these wishes", `<p>${GUIDANCE}</p>`);
+    return (
+      title("How it talks to you", "Wishes for your assistant. They count from the next time it connects.") +
+      `<section><div class="name"><h2>Start with a style</h2>${open}</div>${more}<div class="styles">${Object.entries(s.presets)
+        .map(([id, p]) => `<button type="button" data-action="preset-${id}" aria-pressed="${Object.keys(p).every((k) => draft[k] === p[k])}"><strong>${esc(id)}</strong><span>${esc(pretty("speech", p.speech))} answers, reports: ${esc(pretty("progress", p.progress).toLowerCase())}, windows of ${esc(minutes(p.window))}</span></button>`)
+        .join("")}</div></section>` +
+      section("Talking", "", settings("speech", "progress", "readback", "clarify", "continueChat")) +
+      section("Windows", "", settings("window", "renew")) +
+      section("More", "", settings("memory", "note")) +
+      section("This page", "", settings("appearance", "clock"))
+    );
+  },
+  where() {
+    if (!where) return title("What runs and where") + "<p>Loading…</p>";
+    const [head, sub] = stateLine();
+    return (
+      title("What runs and where", "Where Voice Broker keeps things, what it runs, and what it sends.") +
+      section(
+        "Runs in the background",
+        "",
+        row("Voice Broker", esc(sub), mark(head, s.online ? "good" : "")) +
+          row("This settings page", "Only this computer can open it. It locks itself when it hasn't loaded or saved anything for 30 minutes.", mark("Open now")) +
+          row("Your approval page", s.phone ? `Listens on port ${port()} of this computer while Voice Broker runs. Your private address leads there.` : "Not in use, because no phone is connected.", mark(s.online && s.phone ? "Listening" : "Off")) +
+          autostartRow(),
       ) +
-        (method === "host"
-          ? tip(
-              "Run the supplied Compose file on a trusted host. It binds to loopback and denies anonymous access. Set up HTTPS, two users and per-topic permissions using docs/setup-ui.md before continuing.",
-            ) + controls(button("compose", "Download ntfy.yaml"))
-          : method === "guided"
-            ? tip(
-                'Install <a href="https://docs.ntfy.sh/subscribe/phone/" target="_blank" rel="noreferrer">ntfy on your phone</a>. Add your private server and sign in as the read-only subscriber. If you have no server, choose Self-host. A random topic name alone is public.',
-              )
-            : ""),
-    ) +
-    card(
-      "1. Subscribe on your phone",
-      "Use a trusted HTTPS server and a topic restricted to your phone and publisher.",
-      grid(
-        textInput("ntfy", "ntfy server", "https://notify.example.org"),
-        textInput("topic", "Private topic", "voice-private"),
+      section(
+        "Leaves this computer",
+        "Voice Broker itself contacts only the ntfy server you entered. It sends no usage data and doesn't look for updates.",
+        (s.phone
+          ? row("To your ntfy server", `Each request that needs your yes with the text of its task, reminders, and notices about steps in a window. Goes to <span class="path">${esc(s.phone.ntfy)}</span> and from there to your phone. The buttons in these messages work for everybody who can read the topic. How ntfy delivers them, and through whom, depends on your server and phone.`)
+          : row("Nothing yet", "No phone is connected.")) +
+          (s.phone ? row("Through your private address", "Your phone opens the full request there and sends back your decision. Whoever runs that address, or a program in front of it, can see both. Use your own and switch off its request log.") : "") +
+          row("To your assistant", "When it connects: your wishes under How it talks to you, with your own words. Without asking you: the list of actions, the path of your project folder, requests with their text, state and results, also those that wait or were refused, and the names, questions and answers of sessions. It may pass all of this on to the company that runs it, for example OpenAI or Anthropic.") +
+          row("From Codex and Hermes", "Your tasks, the files they read and the results go to the company that runs the model. Codex also reports its use to OpenAI unless that is switched off."),
       ) +
-        controls(button("qr", "Show topic QR"), button("generate", "Generate new topic")) +
-        (qr
-          ? `<div class="tip"><img class="qr" src="${esc(qr.image)}" alt="Topic URL"><strong>${esc(qr.url)}</strong><p>Scan the address or add the topic manually in ntfy. Keep this QR private. It contains no token.</p></div>`
-          : ""),
-    ) +
-    card(
-      "2. Check delivery",
-      "Use a separate private HTTPS address for the phone approval page. Forward it to 127.0.0.1:8790 on this computer. Never forward the settings port.",
-      grid(
-        textInput("approval", "Approval origin", "https://phone.example.org"),
-        demo
-          ? tip("Simulation only. No token needed.")
-          : '<label>Write-only publisher token<input type="password" id="secret" autocomplete="off"></label>',
+      section(
+        "Is kept here",
+        "Voice Broker doesn't encrypt these files. Whoever can open your folders can read them.",
+        where.places
+          .map((p) => {
+            const [name, holds] = PLACES[p.id];
+            return `<div class="row place"><div><h3>${name}${p.size !== null ? ` <small>${fileSize(p.size)}</small>` : ""}</h3><p>${holds}</p><p class="path">${esc(p.path)}</p></div><div class="control">${p.there ? button("reveal-" + p.id, "Open folder") : mark("Not there yet")}${p.id === "log" && p.there ? button("show-log", "Show here") : ""}</div></div>`;
+          })
+          .join("") + (log !== null ? `<div class="log"><h3>Log since the last start</h3><pre tabindex="0">${esc(log || "Empty. That is a good sign.")}</pre>${controls(button("copy-log", "Copy"), button("hide-log", "Close"))}<p>It may contain folder names. Read it before you send it to somebody.</p></div>` : ""),
       ) +
-        tip(
-          "Sending checks anonymous read access first. Only send to a server you trust. Confirm that no other subscriber has access.",
-        ) +
-        (s.online ? tip("Stop the broker before pairing.", true) : "") +
-        controls(
-          button("send", demo ? "Simulate code" : "Send test code", "primary", s.online),
-          link("agents", "Check agent selection"),
-        ),
-    )
-  );
-}
-function workflow() {
-  return (
-    title(
-      "Workflow",
-      "Set the guidance sent to new MCP clients. Each action still follows the local approval rules.",
-    ) +
-    card(
-      "Starting points",
-      "Choose a preset, adjust the fields below and save.",
-      controls(
-        ...Object.entries(s.presets).map(
-          ([id, p]) =>
-            `<button class="choice" data-action="preset-${id}" aria-pressed="${Object.keys(p).every((k) => draft[k] === p[k])}">${id}<small>${pretty("window", p.window)} · ${pretty("progress", p.progress)}</small></button>`,
-        ),
-      ),
-    ) +
-    card(
-      "Voice and follow-up",
-      "These preferences guide a connected assistant. The client controls speech and background work.",
-      fields("speech", "progress", "readback", "clarify", "continueChat") +
-        field("note") +
-        tip("Guidance is sent to your MCP client. Keep secrets out of it."),
-    ) +
-    card(
-      "Session windows",
-      "Suggested times are capped on this machine. Each new window requires approval.",
-      fields("window", "renew"),
-    ) +
-    card("Display", "", fields("appearance", "clock") + save())
-  );
-}
-function alerts() {
-  return (
-    title("Notifications", "Control how often your phone reminds you about waiting requests.") +
-    card(
-      "ntfy",
-      s.phone ? "Paired with " + esc(s.phone.ntfy) : "Pair your phone to receive approval requests.",
-      controls(link("phone", s.phone ? "Phone settings" : "Connect phone")) +
-        fields("nudge", "combine", "cadence", "reminders", "priority", "quiet") +
-        tip(
-          "Quiet hours pause reminders only. Initial requests and window notices still arrive. Requests expire after " +
-            draft.expiry +
-            " min." +
-            (draft.cadence >= draft.expiry ? " The first reminder would fall outside this timeout." : ""),
-        ),
-    ) +
-    card(
-      "Desktop alerts",
-      "Show generic browser notifications while this panel is open. No approval links or prompts leave the panel.",
-      grid(field("events")) +
-        controls(button("permission", "Allow browser notifications", "", !!demo)) +
-        save(),
-    )
-  );
-}
-function privacy() {
-  return (
-    title(
-      "Privacy & access",
-      "These controls stay on this machine. A transferred profile cannot change them.",
-    ) +
-    card(
-      "Approval limits",
-      "In this version no real action needs your passkey, a tap is enough. Only the passkey test asks for it. A window covers starts, follow-ups and ends of sessions.",
-      fields("namesOnly", "ceiling", "expiry", "limit"),
-    ) +
-    card(
-      "Data retention",
-      "Three separate records can hold the text of a task. This switch clears only the first.",
-      fields("retention", "history") +
-        tip(
-          "<strong>Worker transcript:</strong> questions and answers of a session. Clear on end deletes them when the session ends.<br>" +
-            "<strong>Settled requests:</strong> your inputs and their results, kept for the number of days above. A shorter period takes effect at the next broker start.<br>" +
-            "<strong>Audit file:</strong> what was asked and decided, with the text of each task. It is never cleared by these settings. The oldest part is dropped after about 60 MB.<br>" +
-            "The agent keeps its own files as well.",
-        ),
-    ) +
-    card(
-      "External memory",
-      "Guidance for the MCP client. This setting never connects a service or changes connector permissions.",
-      grid(field("memory")) + save(),
-    )
-  );
-}
-function transfer() {
-  return (
-    title("Transfer settings", "Carry your workflow to another machine using a small JSON file.") +
-    card(
-      "Export this workflow",
-      "Only saved preferences are included. Inspect the contents before sharing.",
-      `<details><summary>View all ${s.portable.length} preferences</summary>${s.portable.map((k) => row(labels[k], esc(pretty(k, s.prefs[k])))).join("")}</details>` +
-        controls(button("export", "Export settings", "primary")),
-    ) +
-    card(
-      "Import on this machine",
-      "Choose a v1 file up to 8 KB. You can review each change before applying it.",
-      '<input id="file" type="file" accept=".json,application/json" hidden>' +
-        controls(
-          button("pick", "Choose JSON file"),
-          s.backup ? button("previous", "Review previous settings") : "",
-        ) +
-        (changes
-          ? Object.keys(changes).length
-            ? `<div class="tip"><h3>Review ${Object.keys(changes).length} change${Object.keys(changes).length === 1 ? "" : "s"}</h3>${Object.keys(
-                changes,
-              )
-                .map((k) => row(labels[k], esc(pretty(k, s.prefs[k])) + " → " + esc(pretty(k, changes[k]))))
-                .join("")}</div>` +
-              controls(button("apply", "Apply changes", "primary"), button("dismiss", "Cancel")) +
-              (s.online ? tip("Stop the broker before applying changes.") : "")
-            : tip("Everything already matches.")
-          : ""),
-    ) +
-    card(
-      "Stays on this machine",
-      "Tokens, passkeys, paths, agents, model IDs, instructions, memory, approval limits, data retention and live sessions are excluded. Pair each new computer separately.",
-      "",
-    )
-  );
-}
+      section("Removing it", "", "<p>Stop Voice Broker and switch off starting with this computer. Then remove the program. Your settings and records stay in the first folder above until you delete it yourself.</p>")
+    );
+  },
+  transfer() {
+    return (
+      title("Copy settings", "Take your wishes and reminders to another computer in a small file.") +
+      section(
+        "Save to a file",
+        "Contains only choices from lists. Never the access token, passkeys, folders, your own words or what you set under Permissions.",
+        `<details><summary>See what is in it</summary>${s.portable.map((k) => row(esc(WORDS[k].name), esc(pretty(k, s.prefs[k])))).join("")}</details>` + controls(button("export", "Save to a file")),
+      ) +
+      `<section data-field="file"><h2>Load from a file</h2><p>You see every change before it counts.</p><input id="file" type="file" accept=".json,application/json" hidden>` +
+      controls(button("pick", "Choose a file"), s.backup ? button("previous", "See the settings before the last import") : "") +
+      (changes
+        ? Object.keys(changes).length
+          ? `<div class="review"><h3>${Object.keys(changes).length === 1 ? "1 setting changes" : Object.keys(changes).length + " settings change"}</h3>${Object.keys(changes)
+              .map((k) => row(esc(WORDS[k].name), `${esc(pretty(k, s.prefs[k]))} becomes <b>${esc(pretty(k, changes[k]))}</b>`))
+              .join("")}${controls(button("dismiss", "Keep mine"), button("apply", s.online ? "Use these and restart" : "Use these", "primary"))}</div>`
+          : '<p class="empty">Everything in this file is already set like this.</p>'
+        : "") +
+      "</section>"
+    );
+  },
+  help() {
+    const terminal = { win32: ".\\desktop\\Windows.ps1", darwin: "bash desktop/macOS.command" }[s.platform];
+    return (
+      title("Help", "The usual hurdles, and a report you can send.") +
+      section(
+        "When something doesn't work",
+        "",
+        row("No message on the phone", "Open the ntfy app and check that it is signed in and listens to exactly your topic. Then send a test.", link("phone", "Phone")) +
+          row("Codex or Hermes isn't found", "Install it, then close this page and open Voice Broker again. It only looks where your computer looks for programs.", link("agents", "Agents")) +
+          row("Your assistant doesn't know Voice Broker", "Check that the text is in its settings file, and restart that program.", link("agents", "Show the text")) +
+          row("Voice Broker doesn't start", "The log usually says why.", link("where", "Show the log")) +
+          row("Nothing works while you are away", "This computer has to be switched on, awake and online."),
+      ) +
+      (terminal ? section("From the source code", "Only if you installed it from there. These commands work in the extracted folder.", `<pre tabindex="0">${terminal} settings\n${terminal} doctor\n${terminal} stop</pre>`) : "") +
+      section("Report", "Says which system you have, what was found and whether Voice Broker runs. No addresses, names or texts. It is only saved on this computer, never sent.", `<pre tabindex="0">${esc(diagnostics())}</pre>` + controls(button("report", "Save the report"), button("copy-report", "Copy")))
+    );
+  },
+};
 function diagnostics() {
   return JSON.stringify(
     {
@@ -591,89 +603,62 @@ function diagnostics() {
     2,
   );
 }
-function help() {
-  const commands = { win32: ".\\desktop\\Windows.ps1", darwin: "bash desktop/macOS.command" };
-  return (
-    title("Support", "Check your installation without sharing credentials or conversation history.") +
-    card(
-      "Run at sign-in",
-      "This computer must be awake and connected. You can close the settings panel after starting the broker.",
-      commands[s.platform]
-        ? tip(
-            "From the extracted folder, use the first command to enable automatic startup or the second to remove it.",
-          ) + `<pre>${commands[s.platform]} login\n${commands[s.platform]} unlogin</pre>`
-        : tip("Start on demand with voice-desktop serve. For a separate Linux host, see docs/setup.md."),
-    ) +
-    card(
-      "Troubleshooting",
-      "",
-      row(
-        "Agent missing",
-        "Reopen settings from a terminal where the native CLI and Git are on PATH.",
-        link("agents", "Agents"),
-      ) +
-        row(
-          "No phone alert",
-          "Verify the subscription, private HTTPS origins and write-only token. Check recent activity before retrying.",
-          link("phone", "Phone"),
-        ) +
-        row(
-          "Client disconnected",
-          "Check the matching MCP block, restart the client and ask for desktop.status.",
-          button("refresh", "Refresh"),
-        ),
-    ) +
-    card(
-      "Support report",
-      "Review the full report below. Downloading saves a local file. Nothing is submitted.",
-      `<pre>${esc(diagnostics())}</pre>` + controls(button("report", "Download report")),
-    )
-  );
-}
+
+// -- showing it -----------------------------------------------------------------------------------
 function theme() {
-  const v = themeOverride || draft.appearance;
+  const v = draft?.appearance || "system";
   const dark = v === "dark" || (v === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.classList.toggle("dark", dark);
-  $("#theme").innerHTML = icon(dark ? "sun" : "moon");
 }
 function service() {
-  if (lost) {
-    // What the page last heard may be long over, so it says nothing about the broker any more.
-    $("#service").innerHTML =
-      '<div><div class="line"><i class="dot"></i><strong>Connection lost</strong></div><small>This page no longer knows whether the broker runs. Open Voice Broker again with its icon, or from the terminal.</small></div>';
-    return;
-  }
-  $("#service").innerHTML =
-    `<div><div class="line"><i class="dot ${s.online ? "on" : ""}"></i><strong>${s.busy ? "Not answering right now" : s.online ? "Running" : s.stopped ? "Stopped" : "Not running"}</strong></div><small>${s.busy ? "It runs, but is busy. This page asks again in a few seconds." : s.online ? (s.since ? "Since " + esc(time(s.since, { day: "numeric", month: "short", year: "numeric" })) + ". " : "") + "Your assistants can ask it." : (s.stopped ? "You stopped it. " : "") + "No assistant can reach this computer through it."}</small></div>` +
-    (s.online
-      ? button("stop", "Stop broker", "danger")
-      : button("start", s.stopped ? "Start again" : "Start broker"));
+  const [head, sub] = stateLine();
+  $("#service").innerHTML = `<div class="line"><i class="dot ${s.online && !s.busy && !lost ? "on" : ""}"></i><strong>${esc(head)}</strong></div><small>${esc(sub)}</small>`;
 }
-function render() {
+function explain(box, open) {
+  if (!box) return;
+  box.hidden = !open;
+  $(`[aria-controls="${box.id}"]`).setAttribute("aria-expanded", String(open));
+}
+function render(focus = true) {
   theme();
   service();
-  if (demo) $("#mode").textContent = "Offline preview";
-  $("nav").innerHTML = Object.entries(nav)
-    .map(
-      ([k, v]) =>
-        `<button data-action="go-${k}" ${page === k ? 'aria-current="page"' : ""}>${icon(k)}${v}</button>`,
-    )
-    .join("");
-  const html = { home: overview, agents, phone, workflow, alerts, privacy, transfer, help }[page]();
-  $("#main").innerHTML = html;
-  document.title = nav[page] + " · Voice Broker";
+  const before = document.activeElement;
+  document.body.classList.toggle("flow", !!flow);
+  $("nav").innerHTML = flow
+    ? ""
+    : Object.entries(nav)
+        .map(([k, v]) => `<button type="button" data-action="go-${k}" ${page === k ? 'aria-current="page"' : ""}>${v}</button>`)
+        .join("");
+  $("#mode").innerHTML = demo ? 'Preview<span class="wide"> with made-up data</span>' : "";
+  shown = flow ? stepper() + flowScreens[flow]() : pages[page]();
+  const open = focus ? [] : $$(".more:not([hidden])").map((box) => box.id);
+  $("#main").innerHTML = shown;
+  for (const id of open) explain(document.getElementById(id), true); // what somebody is reading stays open
+  document.title = (flow ? STEPS[flow] : nav[page]) + " | Voice Broker";
+  saveBar();
+  // A button that is gone must not take the keyboard's place with it: the same one again, or else the heading.
+  if (focus || (before !== document.body && (!before?.isConnected || before.closest("[hidden]")))) {
+    const same = !focus && (document.getElementById(before.id) || $(`#main [data-action="${before.dataset.action}"]`));
+    (same || $("h1"))?.focus({ preventScroll: true });
+  }
 }
-function download(name, data, type = "application/json") {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([data], { type }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+// The page follows the state also while an error stands on it, and the error stays.
+function renderAround(problem) {
+  const at = problem?.contains(document.activeElement) && document.activeElement;
+  render(false);
+  if (problem) $("#trouble").append(problem);
+  if (at) at.focus({ preventScroll: true });
 }
 function load(result) {
+  if (s && s.revision !== result.revision) {
+    profile = ""; // a reviewed file was compared with the settings as they were: choose it again
+    changes = null;
+  }
   s = result;
   draft = { ...s.prefs };
   pending = s.pending;
+  if (pending && !setup.workspace) // after a reload the form knows again what was entered
+    Object.assign(setup, { workspace: pending.workspace, agents: [...pending.agents], ntfy: pending.ntfy, topic: pending.topic, approval: pending.approval });
   setup.topic ||= s.topic;
   if (demo && !s.phone && !setup.workspace)
     Object.assign(setup, {
@@ -682,222 +667,327 @@ function load(result) {
       ntfy: "https://notify.example.org",
       approval: "https://phone.example.org",
     });
+  if (demo && !s.phone) secret ||= "made-up-token";
 }
-function selected() {
-  if (!setup.agents.length || !setup.workspace.trim() || !s.available.git)
-    throw Error("Select an agent and Git repository on the Agents page first.");
+const loadWhere = async () => (where = await api("where"));
+function download(name, data, type = "application/json") {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([data], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+async function copy(text, said) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    throw trouble("Your browser didn't allow copying.", "Select the text and copy it yourself.", "");
+  }
+  toast(said);
+}
+async function leave() {
+  if (!dirty()) return true;
+  if (!(await confirmAction("Leave without saving?", "Your changes on this page are lost. What was saved before stays.", "Leave", true))) return false;
+  draft = { ...s.prefs };
+  return true;
 }
 async function go(id) {
-  if (page !== id && dirty()) {
-    if (
-      !(await confirmAction(
-        "Discard unsaved changes?",
-        "Your saved preferences will stay as they are.",
-        "Discard edits",
-      ))
-    )
-      return;
-    draft = { ...s.prefs };
-    themeOverride = null;
-  }
+  if (page !== id && !(await leave())) return;
   page = id;
+  flow = null;
+  log = null;
   render();
   window.scrollTo(0, 0);
-  $("#main").focus({ preventScroll: true });
-  $("nav button[aria-current]").scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (id === "where") {
+    await loadWhere();
+    if (page === "where" && !flow) render();
+  }
 }
-async function act(id) {
+async function step(id) {
+  if (!(await leave())) return;
+  flow = id;
+  checks = [];
+  render();
+  window.scrollTo(0, 0);
+}
+const QUESTIONS = {
+  start: () => s.stopped && ["Start Voice Broker again?", "You stopped it. From now on it takes requests again, and if you switched that on, it also starts when you sign in.", "Start again"],
+  stop: () => ["Stop Voice Broker?", "All open windows close and no assistant can ask any more. Sessions that are working go on. It stays off, also after a restart, until you start it here again.", "Stop it", true],
+  close: () => ["Close all windows?", "Your assistant then needs your tap again to start, message or end a session.", "Close them", true],
+  enrol: () => ["Send the link to your phone?", "For your first passkey the link alone is enough, so whoever opens it first can add theirs. Only go on if nobody else reads this topic. Later ones also need a passkey you already have.", "Send it"],
+};
+async function act(id, seen = s?.stop) {
   if (id.startsWith("go-")) return go(id.slice(3));
-  if (id.startsWith("method-")) {
-    method = id.slice(7);
-    return render();
+  if (id.startsWith("step-")) return step(id.slice(5));
+  if (id.startsWith("default-")) {
+    const k = id.slice(8);
+    draft[k] = firstChoice(k);
+    render(false);
+    return ($(`#set-${k}`) || $("#quiet-from"))?.focus();
   }
   if (id.startsWith("preset-")) {
     Object.assign(draft, s.presets[id.slice(7)]);
+    render(false);
+    return $(`[data-action="${id}"]`)?.focus();
+  }
+  if (id === "copy-log") return copy(log, "Copied the log.");
+  if (id === "copy-report") return copy(diagnostics(), "Copied the report.");
+  if (id.startsWith("copy-")) return copy(s.clients[Number(id.slice(5))], "Copied. Now paste it into the settings file.");
+  if (id.startsWith("reveal-")) return api("reveal", { place: id.slice(7) });
+  if (id === "show-log") {
+    log = (await api("log")).text;
+    if (!where) await loadWhere();
+    flow = null;
+    page = "where";
+    render(false);
+    $(".log pre").focus({ preventScroll: true });
+    return $(".log").scrollIntoView();
+  }
+  if (id === "hide-log") {
+    log = null;
+    return render(false);
+  }
+  if (id === "skip") return go("home");
+  if (id === "flow-done") return go("home");
+  if (id === "reload") {
+    load(await api("state"));
     return render();
   }
-  if (id.startsWith("copy-")) {
-    await navigator.clipboard.writeText(s.clients[Number(id.slice(5))]);
-    return toast("Copied client settings.");
+  if (id === "choose-done") {
+    if (!setup.agents.length) throw trouble("No agent is selected.", "Choose Codex, Hermes or both.", "", { field: "agents" });
+    await api("check", { part: "agents", agents: setup.agents });
+    await api("check", { part: "folder", workspace: setup.workspace });
+    return step("phone");
   }
-  if (id === "next") {
-    if (!pending) selected();
-    return go("phone");
+  if (id === "phone-done") {
+    for (const [field, what] of [["ntfy", "The address of your ntfy server is missing."], ["topic", "The topic is missing."], ["secret", "The access token is missing."], ["approval", "The private address of this computer is missing."]])
+      if (!(field === "secret" ? secret : setup[field]).trim()) throw trouble(what, "Fill it in to go on. The i explains what it is.", "", { field });
+    await loadWhere().catch(() => {}); // whether it starts by itself is part of the summary
+    return step("summary");
   }
   if (id === "generate") {
     setup.topic = (await api("state")).topic;
     qr = null;
-    return render();
+    return render(false);
   }
   if (id === "qr") {
     qr = await api("qr", { ntfy: setup.ntfy, topic: setup.topic });
-    return render();
+    return render(false);
   }
   if (id === "compose")
     return download("ntfy.yaml", demo ? demo.compose : await (await fetch("/ntfy.yaml")).text(), "text/yaml");
   if (id === "send") {
-    selected();
-    if (
-      !(await confirmAction(
-        "Send a private test code?",
-        setup.ntfy +
-          "/" +
-          setup.topic +
-          " will receive a generic code. Only proceed if you control this server and topic.",
-        "Send code",
-      ))
-    )
-      return;
-    const secret = $("#secret");
-    try {
-      pending = await api("send", { ...setup, token: secret?.value || "" });
-      render();
-    } finally {
-      if (secret) secret.value = "";
-    }
-    return;
+    passed = {};
+    return sendCode();
   }
   if (id === "cancel") {
-    await api("cancel");
+    await api("cancel", { revision: pending?.revision || "" });
     pending = null;
-    return render();
+    return step("phone");
   }
   if (id === "pair") {
-    load(await api(id, { code: $("#code").value, revision: pending.revision }));
+    const code = $("#code").value.trim();
+    if (!/^\d{6}$/.test(code)) throw trouble("The code has six digits.", "Enter all of them, without spaces.", "Nothing was saved.", { field: "code" });
+    const seen = stopSeen;
+    load(await api("pair", { code, revision: pending.revision }));
+    flow = "finish";
+    await loadWhere().catch(() => {}); // only for the switch on the next page
     render();
-    return toast("Phone settings saved. Start the broker to add a passkey.");
+    try {
+      return await act("start", seen);
+    } catch (e) {
+      e.again = () => act("start", seen); // the setup is saved: only the start is left to repeat
+      throw e;
+    }
   }
   if (id === "report") return download("voice-broker-support.json", diagnostics());
   if (id === "export") return download("voice-workflow.json", JSON.stringify(await api("export"), null, 2));
   if (id === "pick") return $("#file").click();
   if (id === "previous") {
-    const { text } = await api("previous"),
-      result = await api("preview", { text });
-    if (result.revision !== s.revision) throw Error("Refresh before reviewing this file.");
-    profile = text;
-    changes = result.changes;
-    return render();
+    const { text } = await api("previous");
+    return review(text);
   }
   if (id === "dismiss") {
     changes = null;
     profile = "";
-    return render();
+    return render(false);
   }
   if (id === "reset") {
     draft = { ...s.prefs };
-    themeOverride = null;
-    return render();
+    return render(false);
   }
   if (id === "save" || id === "apply") {
-    if (s.online) throw Error("Stop the broker before saving settings.");
     if (
       id === "save" &&
       draft.retention < s.prefs.retention &&
-      !(await confirmAction(
-        "Shorten retention?",
-        "Older settled requests will be deleted at the next broker start.",
-        "Save shorter retention",
-      ))
+      !(await confirmAction("Keep requests for a shorter time?", "Older ones are deleted at the next start and can't be brought back.", "Shorten it", true))
     )
       return;
-    load(await api(id, { revision: s.revision, ...(id === "save" ? { prefs: draft } : { text: profile }) }));
+    if (s.online && !(await confirmAction("Restart Voice Broker?", "The new settings count from the next start. Open windows close, sessions that are working go on. This takes a few seconds.", id === "save" ? "Save and restart" : "Use these and restart"))) return;
+    const sent = { ...draft };
+    const result = await api(id, { revision: s.revision, restart: s.online, ...(id === "save" ? { prefs: sent } : { text: profile }) });
+    const later = Object.entries(draft).filter(([k, v]) => v !== sent[k]); // changed while it was being saved
+    load(result);
+    Object.assign(draft, Object.fromEntries(later));
     changes = null;
     profile = "";
-    themeOverride = null;
-    render();
-    return toast(
-      demo
-        ? "Preview updated for this tab."
-        : "Settings saved. Restart your MCP clients to load new guidance.",
-    );
+    render(false);
+    if (result.trouble) throw new Trouble(result.trouble);
+    return toast(demo ? "Saved in this preview only." : "Saved. What you changed under How it talks counts when your assistant connects again.");
   }
   if (id === "permission") {
-    if (!("Notification" in window)) throw Error("Browser notifications are unavailable here.");
-    return toast("Notification permission · " + (await Notification.requestPermission()));
+    if (!("Notification" in window)) throw trouble("This browser can't show notices.", "Try another browser, or leave them off.", "");
+    const answer = await Notification.requestPermission();
+    render(false);
+    return toast(answer === "granted" ? "Notices are allowed." : "Your browser doesn't allow notices. You can change that in its settings for this page.");
   }
-  const questions = {
-    stop: [
-      "Stop this broker?",
-      "This closes all approval windows. Running turns may continue. Startup stays disabled until you enable it again.",
-      "Stop broker",
-    ],
-    close: ["Close all windows?", "New eligible actions will need another approval.", "Close windows"],
-    enrol: [
-      "Send a passkey link?",
-      "Only proceed if the intended phone is the only subscriber.",
-      "Send link",
-    ],
-    start: s.stopped
-      ? [
-          "Start the broker again?",
-          "This clears the stop switch and resumes any configured sign-in startup.",
-          "Start again",
-        ]
-      : null,
-  };
-  if (questions[id] && !(await confirmAction(...questions[id]))) return;
+  const question = QUESTIONS[id]?.();
+  if (question) {
+    if (id === "start") seen = s.stop; // the question is about this Stop, and the answer counts for no other
+    if (!(await confirmAction(...question))) return;
+  }
   const old = draft,
     preserve = dirty(),
     previousRevision = s.revision;
-  load(await api(id === "refresh" ? "state" : id));
+  load(await api(id === "refresh" ? "state" : id, id === "start" ? { seen } : {}));
   if (previousRevision !== s.revision) {
     profile = "";
     changes = null;
-    if (preserve) toast("Settings changed elsewhere. Loaded the latest saved version.");
+    if (preserve) toast("The settings were changed elsewhere. This page now shows the saved ones.");
   } else if (preserve) draft = old;
+  lost = false;
+  render(false);
+  if (id === "enrol") toast(demo ? "The preview added a sample passkey." : "Sent. Open the link on your phone, then choose Refresh.");
+  if (["tap", "verify"].includes(id)) toast(demo ? "The preview answered for your phone." : "Sent. Answer it on your phone, then choose Refresh.");
+  if (id === "start") toast(s.online ? "Voice Broker is running." : s.stop ? "Voice Broker was stopped again while it started." : "Voice Broker isn't running yet. Refresh in a moment.");
+}
+async function sendCode() {
+  const check = (part, given) => [() => api("check", { part, ...given }), given];
+  let sent;
+  const stop = s.stop;
+  flow = "summary"; // an error may have led back to the step with its field
+  try {
+    await runSteps([
+      ["Agents and Git", "Still looking for the programs.", ...check("agents", { agents: setup.agents })],
+      ["Project folder", "Still looking at the folder.", ...check("folder", { workspace: setup.workspace })],
+      ["ntfy server refuses reading without a login", "Longer than usual. Waiting for your ntfy server.", ...check("server", { ntfy: setup.ntfy, topic: setup.topic })],
+      ["Send the code", "Longer than usual. Waiting for your ntfy server.", async () => (sent = await api("send", { ...setup, token: secret }))],
+    ]);
+  } catch (e) {
+    e.again = sendCode;
+    throw e;
+  }
+  pending = sent;
+  stopSeen = stop;
+  secret = "";
+  checks = [];
+  flow = "code";
   render();
-  if (["enrol", "tap", "verify"].includes(id))
-    toast(demo ? "Simulated phone response received." : "Check your phone, then refresh to see the result.");
+  $("#code").focus();
+}
+async function review(text) {
+  const result = await api("preview", { text });
+  if (result.revision !== s.revision)
+    throw trouble("The settings were changed in another open Voice Broker page.", "Load the current ones, then choose the file again.", "Nothing was changed.", { action: "reload" });
+  profile = text;
+  changes = result.changes;
+  render(false);
 }
 async function task(fn) {
   if (busy) return;
   busy = true;
-  document.body.setAttribute("aria-busy", "true");
+  clearProblem();
+  $("#main").setAttribute("aria-busy", "true");
   try {
     await fn();
   } catch (e) {
-    toast(e.message);
-  } finally {
+    again = e.again || fn;
     busy = false;
-    document.body.removeAttribute("aria-busy");
+    if (flow === "summary") render(false);
+    showProblem(e.problem || { what: "Something unexpected went wrong on this page.", do: "Reload it and try again.", kept: "", detail: e.name });
+  } finally {
+    const wasFlow = flow === "summary" && busy;
+    busy = false;
+    $("#main").removeAttribute("aria-busy");
+    if (wasFlow) render(false);
   }
 }
 document.addEventListener("click", (e) => {
+  const more = e.target.closest(".info");
+  if (more) {
+    const box = document.getElementById(more.getAttribute("aria-controls"));
+    return explain(box, box.hidden);
+  }
   const id = e.target.closest("[data-action]")?.dataset.action;
+  if (id === "halt") {
+    halted = true;
+    e.target.closest("button").textContent = "Stopping after this step";
+    return;
+  }
+  if (id === "try-again") return again && task(again);
+  if (id === "copy-detail") return void copy($(".problem code").textContent, "Copied.").catch(() => toast("Your browser didn't allow copying. Select the text instead.")); // the error stays
   if (id) task(() => act(id));
 });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    const own = e.target.closest(".info")?.getAttribute("aria-controls"),
+      box = own ? $(`#${own}:not([hidden])`) : e.target.closest(".row, .field, section")?.querySelector(".more:not([hidden])");
+    if (box) $(`[aria-controls="${box.id}"]`).click();
+  }
+  if (e.key === "Enter" && e.target.id === "code") task(() => act("pair"));
+});
+function changed(k) {
+  $(`[data-default="${k}"]`).innerHTML = defaultLine(k);
+  $(`[data-risk="${k}"]`).innerHTML = riskOf(k);
+  saveBar();
+}
 document.addEventListener("input", (e) => {
   const el = e.target,
     k = el.dataset.pref;
+  if (el.closest("[data-field]")?.querySelector(".problem")) clearProblem();
   if (k) {
-    draft[k] =
-      el.type === "checkbox"
-        ? el.checked
-        : el.tagName === "SELECT"
-          ? s.schema[k][el.selectedIndex]
-          : el.value;
-    if (k === "appearance") {
-      themeOverride = null;
-      theme();
-    }
-    if (["speech", "progress", "window", "readback", "clarify"].includes(k)) {
-      for (const choice of document.querySelectorAll("[data-action^=preset-]")) {
-        const preset = s.presets[choice.dataset.action.slice(7)];
-        choice.setAttribute("aria-pressed", String(Object.keys(preset).every((k) => draft[k] === preset[k])));
-      }
+    const options = s.schema[k];
+    draft[k] = el.type === "checkbox" ? el.checked : el.tagName === "SELECT" ? options.find((o) => String(o) === el.value) : el.value;
+    changed(k);
+    if (k === "appearance") theme();
+    for (const choice of $$("[data-action^=preset-]")) {
+      const preset = s.presets[choice.dataset.action.slice(7)];
+      choice.setAttribute("aria-pressed", String(Object.keys(preset).every((name) => draft[name] === preset[name])));
     }
   }
-  if (el.dataset.agent)
-    setup.agents = [...document.querySelectorAll("[data-agent]:checked")].map((x) => x.dataset.agent);
-  if (el.dataset.setup) {
+  if ("quiet" in el.dataset) {
+    const [from, to] = $$("[data-quiet]").map((x) => x.value);
+    draft.quiet = from || to ? `${from}-${to}` : "";
+    changed("quiet");
+  }
+  if (el.dataset.agent) setup.agents = $$("[data-agent]:checked").map((x) => x.dataset.agent);
+  if (el.dataset.setup === "secret") secret = el.value;
+  else if (el.dataset.setup) {
     setup[el.dataset.setup] = el.value;
     if (qr && ["ntfy", "topic"].includes(el.dataset.setup)) {
       qr = null;
-      $(".qr")?.parentElement.remove();
+      $(".qr")?.remove();
     }
   }
 });
 document.addEventListener("change", (e) => {
+  if ("autostart" in e.target.dataset) {
+    const box = e.target,
+      on = box.checked;
+    if (busy) return void (box.checked = !on);
+    task(async () => {
+      box.disabled = true;
+      try {
+        where.autostart = (await api("autostart", { on })).autostart;
+        const now = where.autostart;
+        toast(STARTS.includes(now) ? (on ? "Voice Broker now starts when you sign in." : "Switched off here, but the script still starts it.") : now === "off" ? "Voice Broker no longer starts by itself." : "This page can't tell now whether it starts by itself.");
+      } finally {
+        busy = false; // the row is drawn anew with what is true now
+        render(false);
+        $("#autostart")?.focus();
+      }
+    });
+  }
   if (e.target.id !== "file") return;
   const f = e.target.files[0];
   e.target.value = "";
@@ -905,14 +995,9 @@ document.addEventListener("change", (e) => {
   task(async () => {
     profile = "";
     changes = null;
-    render();
-    if (f.size > 8192) throw Error("Choose a JSON file of 8 KB or less.");
-    const text = await f.text(),
-      result = await api("preview", { text });
-    if (result.revision !== s.revision) throw Error("Refresh before reviewing this file.");
-    profile = text;
-    changes = result.changes;
-    render();
+    render(false);
+    if (f.size > 8192) throw trouble("This file is too big to be Voice Broker settings.", "Choose the file that Voice Broker saved.", "Nothing was changed.", { field: "file" });
+    await review(await f.text());
   });
 });
 window.addEventListener("beforeunload", (e) => {
@@ -921,16 +1006,24 @@ window.addEventListener("beforeunload", (e) => {
     e.returnValue = true;
   }
 });
-$("#theme").onclick = () => {
-  themeOverride = document.documentElement.classList.contains("dark") ? "light" : "dark";
-  theme();
-};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
+// Only an extra: whatever the browser does with a notice, the page itself is up to date by now.
+function notices(news) {
+  if (s.prefs.events === "off" || window.Notification?.permission !== "granted") return;
+  const wanted = s.prefs.events === "all" ? ["done", "failed", "denied", "expired", "interrupted", "cancelled"] : ["failed", "interrupted"];
+  try {
+    for (const r of news)
+      if (wanted.includes(r.state)) new Notification("Voice Broker", { body: "A request ended: " + (OUTCOMES[r.state] || r.state).toLowerCase() + "." });
+  } catch {}
+}
 async function init() {
   try {
     load(await api("state"));
-    render();
+    if (!s.phone) flow = pending ? "code" : "welcome";
+    stopSeen = s.stop;
+    render(false);
   } catch (e) {
-    $("#main").innerHTML = title("Settings unavailable", esc(e.message));
+    $("#main").innerHTML = `<h1>The settings can't be shown</h1>` + problemHtml({ ...(e.problem || { what: "Something unexpected went wrong.", do: "Open Voice Broker again.", detail: e.name }), action: "" });
     return;
   }
   if (demo) return;
@@ -940,34 +1033,26 @@ async function init() {
     try {
       const data = await api("status");
       failures = 0;
+      const back = lost;
       lost = false;
       if (busy) return;
-      if (s.prefs.events !== "off" && window.Notification?.permission === "granted") {
-        const outcomes =
-          s.prefs.events === "all"
-            ? ["done", "failed", "denied", "expired", "interrupted", "cancelled"]
-            : ["failed", "interrupted"];
-        for (const r of data.recent)
-          if (
-            outcomes.includes(r.state) &&
-            !s.recent.some((a) => a.created === r.created && a.state === r.state)
-          )
-            new Notification("Voice Broker", {
-              body: "Request " + r.state + ". Check activity for details.",
-            });
-      }
+      const news = data.recent.filter((r) => !s.recent.some((a) => a.created === r.created && a.state === r.state));
       Object.assign(s, data);
       service();
-      // A field or button in use is left alone. The panel itself has the focus after every change of page.
-      const at = document.activeElement;
-      const using = at !== $("#main") && $("#main").contains(at);
-      if (page === "home" && !dirty() && !$("#modal").open && !using)
-        render();
+      if (back) {
+        clearProblem();
+        toast("The connection is back.");
+      }
+      // Drawn anew only when there is something new. render() gives the focus back to the same button.
+      if (!flow && ["home", "phone"].includes(page) && !$("#modal").open && pages[page]() !== shown) renderAround($("#trouble .problem"));
+      saveBar();
+      notices(news);
     } catch {
-      if (++failures !== 3) return;       // said once; it goes on asking, so the page recovers by itself
+      if (++failures !== 3) return; // said once; it goes on asking, so the page recovers by itself
       lost = true;
       service();
-      toast("This page lost its connection. Open Voice Broker again with its icon, or from the terminal.");
+      if (!flow && page === "home" && !$("#modal").open) render(false);
+      toast("This page lost its connection. Open Voice Broker again from the Start menu, the app menu, or with its icon.");
     }
   }, 8000);
 }

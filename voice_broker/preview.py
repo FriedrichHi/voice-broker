@@ -19,7 +19,7 @@ def build():
                 available=dict(git=True, codex=True, hermes=True), phone=None, workspace="", missing=[], pending=None,
                 clients=["# Preview only. Your installation generates a Codex TOML block.",
                          "# Preview only. Your installation generates a Hermes YAML block."],
-                topic=topic, compose=(UI / "ntfy.yaml").read_text(),
+                port="8790", command="voice-desktop", topic=topic, compose=(UI / "ntfy.yaml").read_text(),
                 sample=segno.make_qr(origin + "/" + topic).png_data_uri(scale=5))
     nonce = secrets.token_urlsafe(16)
     csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
@@ -29,7 +29,10 @@ def build():
     html = html.replace('<link rel="stylesheet" href="/style.css">',
                         f'<style nonce="{nonce}">' + (UI / "style.css").read_text() + '</style>')
     script = "window.previewData=" + json.dumps(data).replace("<", "\\u003c") + ";\n"
-    script += (UI / "preview.js").read_text(encoding="utf-8") + "\n" + (UI / "app.js").read_text(encoding="utf-8")
+    script += "\n".join((UI / name).read_text(encoding="utf-8").replace('"use strict";\n', "", 1)
+                        for name in ("preview.js", "words.js", "picture.js", "app.js"))
+    script = '"use strict";\n' + script
+    html = html.replace('<script src="/words.js"></script>\n', "").replace('<script src="/picture.js"></script>\n', "")
     return html.replace('<script src="/app.js"></script>', f'<script nonce="{nonce}">' + script + '</script>')
 
 

@@ -24,7 +24,7 @@ bin="$work/run/bin"
 from importlib import metadata, resources
 import voice_broker
 assert "site-packages" in voice_broker.__file__, voice_broker.__file__
-for name in ("app.js", "index.html", "ntfy.yaml", "preview.js", "style.css"):
+for name in ("app.js", "index.html", "ntfy.yaml", "picture.js", "preview.js", "style.css", "words.js"):
     assert (resources.files("voice_broker.ui") / name).read_text(encoding="utf-8")
 names = {str(f) for f in metadata.files("voice-broker")}
 assert any(n.endswith("licenses/LICENSE") for n in names) and any(n.endswith("licenses/NOTICE.md") for n in names)
