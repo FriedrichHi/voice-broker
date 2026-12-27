@@ -21,6 +21,8 @@ It only installs. The guided setup is the program's own first start, because ins
 - It only uses an empty folder or its own, and never puts an older version over a newer one.
 - An installation from the source code (`VoiceBrokerRuntime`) isn't touched. The settings page says that it is there and how to remove it.
 
+One exception, for trial builds from before commit `d2c21bb` only: an update asks the version that is already there to stop, and those builds could stop a Voice Broker from the source code with it. Stop that one yourself before such an update.
+
 Silent, with the switches winget uses: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. winget itself hasn't been tried. No desktop icon then, and the program isn't opened.
 
 ## Building it
