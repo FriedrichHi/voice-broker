@@ -58,12 +58,18 @@ class Off:
     def exists(self):
         return self.stop.exists() or self.pause.exists()
 
-    def mark(self):
+    def ask(self):
+        """The owner's Stop. Each one leaves its own trace, also when two come at the same moment."""
+        with self.stop.open("ab") as file:
+            file.write(b".")
+
+    def mark(self, path=None):
         """Which Stop this is: stopping again gives another mark. Empty if there is none."""
         try:
-            return str(self.stop.stat().st_mtime_ns)
+            found = (path or self.stop).stat()
         except FileNotFoundError:
             return ""
+        return f"{found.st_mtime_ns}-{found.st_size}"
 
     def lift(self, seen):
         """End the Stop with this mark, and only that one. False if there is another. Needs the lock."""
@@ -72,8 +78,8 @@ class Off:
         if seen:
             taken = self.stop.with_name("STOP.lifted")
             os.replace(self.stop, taken)            # one step, so a Stop that comes now makes a file of its own
-            if str(taken.stat().st_mtime_ns) != seen:
-                os.replace(taken, self.stop)
+            if self.mark(taken) != seen:
+                self.ask()                          # never the file from before: it could hide one that came since
                 return False
             taken.unlink()
         return True

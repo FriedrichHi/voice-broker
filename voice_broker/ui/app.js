@@ -41,6 +41,7 @@ let token = "",
   // The setup the server is waiting to confirm, as the server reported it. While it waits, nothing in it
   // can be changed: what the page shows is what will be saved.
   pending = null,
+  stopSeen = "", // the Stop that was there when the code was sent: starting after the setup ends that one and no other
   secret = "", // the access token, only while the setup runs and only in this page's memory
   checks = [],
   qr = null,
@@ -790,7 +791,7 @@ async function act(id, seen = s?.stop) {
   if (id === "pair") {
     const code = $("#code").value.trim();
     if (!/^\d{6}$/.test(code)) throw trouble("The code has six digits.", "Enter all of them, without spaces.", "Nothing was saved.", { field: "code" });
-    const seen = s.stop; // a Stop that comes while the setup is being saved is a new one
+    const seen = stopSeen;
     load(await api("pair", { code, revision: pending.revision }));
     flow = "finish";
     await loadWhere().catch(() => {}); // only for the switch on the next page
@@ -846,7 +847,10 @@ async function act(id, seen = s?.stop) {
     return toast(answer === "granted" ? "Notices are allowed." : "Your browser doesn't allow notices. You can change that in its settings for this page.");
   }
   const question = QUESTIONS[id]?.();
-  if (question && !(await confirmAction(...question))) return;
+  if (question) {
+    if (id === "start") seen = s.stop; // the question is about this Stop, and the answer counts for no other
+    if (!(await confirmAction(...question))) return;
+  }
   const old = draft,
     preserve = dirty(),
     previousRevision = s.revision;
@@ -865,6 +869,7 @@ async function act(id, seen = s?.stop) {
 async function sendCode() {
   const check = (part, given) => [() => api("check", { part, ...given }), given];
   let sent;
+  const stop = s.stop;
   flow = "summary"; // an error may have led back to the step with its field
   try {
     await runSteps([
@@ -878,6 +883,7 @@ async function sendCode() {
     throw e;
   }
   pending = sent;
+  stopSeen = stop;
   secret = "";
   checks = [];
   flow = "code";
@@ -1025,6 +1031,7 @@ async function init() {
   try {
     load(await api("state"));
     if (!s.phone) flow = pending ? "code" : "welcome";
+    stopSeen = s.stop;
     render(false);
   } catch (e) {
     $("#main").innerHTML = `<h1>The settings can't be shown</h1>` + problemHtml({ ...(e.problem || { what: "Something unexpected went wrong.", do: "Open Voice Broker again.", detail: e.name }), action: "" });

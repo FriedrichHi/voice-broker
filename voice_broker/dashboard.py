@@ -73,7 +73,9 @@ def status(root):
     stop = off.mark()
     # Asked to stop is not stopped: only then the lock is looked at, so that a start is never in the way of this.
     stopping = off.exists() and not ipc.let_go(root, 0)
-    return dict(verified=bool(verified), busy=busy, online=busy or "windows" in snap, windows=snap.get("windows", []), since=snap.get("since"),
+    # Asked to stop comes first: the broker may have answered a moment before.
+    asked = bool(stop) or off.exists()
+    return dict(verified=bool(verified), busy=busy and not asked, online=(busy or "windows" in snap) and not asked, windows=snap.get("windows", []), since=snap.get("since"),
                 stopped=bool(stop) and not stopping, stopping=stopping, stop=stop,
                 sessions=policy.sessions.overview(root / "managed"),
                 keys=read_rows(root / "passkeys.db",
@@ -268,7 +270,7 @@ def start(root, seen="", resume=False):
 
 def stop(root):
     """The owner's Stop. Answers only when the broker is really gone."""
-    ipc.Off(root).stop.touch()
+    ipc.Off(root).ask()
     if not ipc.let_go(root, STOP_SECONDS):
         raise Problem("Voice Broker hasn't stopped yet.", "It is finishing something. Wait a moment, then refresh.",
                       kept="It takes no new requests.", action="refresh")

@@ -573,6 +573,39 @@ def test_starting_ends_only_the_stop_that_was_seen(panel, monkeypatch, moment):
     assert error_of(panel, op="start")["kept"] == "It stays off."       # a page that says nothing has seen nothing
 
 
+def test_three_stops_in_a_row_and_nobody_can_end_the_last(panel, monkeypatch):
+    """The first was on the page. The second comes before it is lifted, the third right after."""
+    off, replace = desktop_ipc.Off(panel.root), os.replace
+    off.ask()
+    first, marks = off.mark(), []
+
+    def replacing(old, new):
+        off.ask()
+        marks.append(off.mark())
+        replace(old, new)
+        off.ask()
+        marks.append(off.mark())
+    monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
+    assert not off.lift(first)
+    monkeypatch.undo()
+    assert off.mark() not in ("", first, *marks) and not any(off.lift(old) for old in (first, *marks)) and off.stop.exists()
+    frozen = off.stop.stat().st_mtime_ns            # a clock that stands still doesn't matter
+    before = off.mark()
+    off.ask()
+    os.utime(off.stop, ns=(frozen, frozen))
+    assert off.mark() != before and off.lift(off.mark()) and not off.stop.exists()
+
+
+def test_asked_to_stop_is_never_shown_as_running(panel, monkeypatch):
+    """The broker answered, and then the Stop came."""
+    def answers(root, message, timeout=0):
+        desktop_ipc.Off(root).ask()
+        return {"windows": [], "since": 1}
+    monkeypatch.setattr(dashboard.ipc, "call", answers)
+    now = dashboard.status(panel.root)
+    assert not now["online"] and now["stopped"]
+
+
 def test_a_pause_that_takes_too_long_starts_and_saves_nothing(panel, brokers, monkeypatch):
     monkeypatch.setattr(dashboard, "STOP_SECONDS", .2)
     brokers[0].obeys = False

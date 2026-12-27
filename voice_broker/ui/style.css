@@ -554,6 +554,11 @@ summary {
   width: 100%;
   height: auto;
 }
+.way figcaption p {
+  margin: 0 0 14px;
+  color: var(--soft);
+  font-size: 0.875rem;
+}
 .way text {
   fill: var(--ink);
   font-size: 17px;
@@ -902,7 +907,8 @@ dialog form {
     padding-bottom: 2px;
   }
   /* too small to read down here: the three steps as lines, each with its sign */
-  .way > svg {
+  .way > svg,
+  .way figcaption p {
     display: none;
   }
   .way ol {

@@ -304,7 +304,7 @@ def run(args):
     elif cmd == "clients":
         print(client_config(root))
     elif cmd == "stop":
-        ipc.Off(root).stop.touch()
+        ipc.Off(root).ask()
         print("Stop requested. Running agent turns may continue.")
     elif cmd == "enable":
         with ipc.owner(root):
