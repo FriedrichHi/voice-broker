@@ -144,6 +144,39 @@ def test_a_message_that_only_leads_to_the_page_is_short_and_the_page_has_everyth
     assert sent[-1]["actions"][0]["label"] == "Read and approve" and "Command:" in sent[-1]["message"]
 
 
+def test_the_sentence_and_the_time_stay_however_long_the_text_is(made):
+    broker, sent, _ = made
+    for length in (400, 2900, 3000, 3100, 3400, 20000):
+        got = ask(broker, "worker.message_codex_session", session="footer", text="ten chars " * (length // 10))
+        assert got["state"] == st.PENDING and len(sent[-1]["message"].encode()) <= 3500
+        assert sent[-1]["message"].startswith("Send a message to “footer”, a Codex session in the folder “website”.\nSent ")
+        assert "Answer within" in sent[-1]["message"] and got["phone"]["says"] and got["phone"]["queue"]
+        broker.decide(got["id"], token(sent[-1]), "deny")
+
+
+def test_a_step_in_a_window_names_its_target_first(made):
+    broker, sent, _ = made
+    got = ask(broker, "worker.window", minutes="5", sessions="footer")
+    broker.decide(got["id"], token(sent[-1]), "approve")
+    assert broker.wait_status(got["id"], 5)["state"] == st.DONE
+    ask(broker, "worker.message_codex_session", session="footer", text="a long text " * 600)
+    assert sent[-1]["title"].endswith("Message “footer” (Codex)") and sent[-1]["message"].startswith("Target, as found on that machine just now: codex ")
+    assert "session: footer\ntext:\n" in sent[-1]["message"]
+
+
+def test_two_sessions_of_one_name_elsewhere_are_told_apart_by_their_line(made):
+    """Only the managed worker finds a name that is the only one. With any other one the line has to be seen."""
+    cfg = made[2]
+    action = config._action("home.message", {"tier": "B", "argv": ["say", "{resolved}", "{text}"], "resolve": ["find", "{session}"],
+                                             "params": {"session": "session", "text": "text"}, "says": "Message {target}."}, {})
+    cfg = dataclasses.replace(cfg, actions={**cfg.actions, action.name: action})
+    for folder in ("/srv/one", "/srv/two"):
+        line = f"42:7 | work | {folder}"
+        plan = core.build_plan(cfg, {"kind": "action", "target": action.name,
+                                     "command": core.params_command({"session": "work", "text": "long " * 200, core.RESOLVED: line})})
+        assert plan.says == "Message “work”." and not plan.usual and not plan.brief and plan.details.startswith("Target, as found on that machine just now: " + line)
+
+
 @pytest.mark.parametrize("params, says, resolve, usual", [
     ({"target": "session", "text": "text"}, "Message {target}.", [], False),            # a value called target isn't the one that was found
     ({"session": "session", "text": "text"}, "Message {target}.", ["look", "{session}"], True),

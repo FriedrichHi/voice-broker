@@ -188,6 +188,8 @@ class Plan:
     usual: bool = False
     # what the notification shows instead of `details`, for a request that can only be approved on its page
     brief: str = ""
+    # what the notice about a step in a window shows: always the target first, because that text may be cut
+    notice: str = ""
 
 
 @dataclass(frozen=True)
@@ -362,16 +364,21 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
     review = review_of(*(text for _, text in texts)) if action.tier == "B" else ""
     target = certain_session(values, name)
     label, says = plain.action_words(action, values, target)
-    usual = (action.tier == "B" and plain.names_everything(action, target)
+    # Only the managed worker finds a session by a name that is the only one of its kind. Elsewhere two can share one,
+    # and their folders tell them apart.
+    managed = name.endswith(("_codex_session", "_hermes_session"))
+    usual = (action.tier == "B" and plain.names_everything(action, target) and (managed or not action.resolve)
              and not any(plain.slash_words(text) for _, text in texts)
              and all(visible(values[pname]) == values[pname] for pname, kind in action.params if kind != "text"))
     # The target stands above the text, unless the sentence above both has named it already.
-    details = (said + found if usual else found + said) + details
+    notice = found + said + details
+    details = said + found + details if usual else notice
     # A message that can't approve, only lead to the page, needs no more than the sentence and the text. The page has
     # the rest. Whatever can be approved from the message itself is in it, whole.
     brief = said.rstrip() if usual and review == REVIEW_PAGE else ""
     return Plan("action", name, command if action.params else None, action.tier, argv, details, review, values,
-                stdin=stdin, label=label, says=says, after=action.after, texts=tuple(texts), usual=usual, brief=brief)
+                stdin=stdin, label=label, says=says, after=action.after, texts=tuple(texts), usual=usual, brief=brief,
+                notice=notice)
 
 
 def certain_session(values: dict[str, str], action: str = "") -> str | None:
@@ -580,7 +587,7 @@ class Broker:
         try:
             # The notice goes out before the command starts; if it cannot be sent, nothing runs.
             self.notifier.window_notice(
-                f"Requested in your window ({left} min left): {plan.label if cfg.actions[plan.target].label else plan.target}", plan.details, window["id"], window["stop"],
+                f"Requested in your window ({left} min left): {plan.label if cfg.actions[plan.target].label else plan.target}", plan.notice or plan.details, window["id"], window["stop"],
                 priority=cfg.in_window_priority)
         except (OSError, TooLongToShow) as exc:
             self.store.finish(record["id"], st.FAILED, {"error": "could not show it on the phone: " + type(exc).__name__})
@@ -750,7 +757,7 @@ class Broker:
         # The caller cannot see the phone: it gets the same words, to tell the owner what to look for.
         # `phone` is what the notification shows: the words give way when the exact request would
         # not fit with them (notify.fitting_head), and then the phone shows none.
-        shown = fitting_head(plan.says, queue, details)
+        shown = fitting_head(plan.says, queue, details, rec["tier"] == "C" or plan.review == REVIEW_PAGE)
         phone = {"title": title if isinstance(title, str) else plan.label,
                  "says": plan.says if shown else "",
                  "queue": queue if shown == plain.head(plan.says, queue) else ""}
