@@ -534,7 +534,7 @@ def test_the_real_start_leaves_a_stop_alone(panel, monkeypatch):
     dashboard.start(panel.root, resume=True)
     assert not begun and (panel.root / "STOP").exists()
     now = panel.act(dict(op="start", seen=dashboard.status(panel.root)["stop"]))     # ends the old Stop, not the new one
-    assert len(begun) == 1 and now["stopped"] and not now["online"] and not (panel.root / "STOP.lifted").exists()
+    assert len(begun) == 1 and now["stopped"] and not now["online"] and not (panel.root / "STOP.ending").exists()
 
 
 @pytest.mark.parametrize("moment", ["before", "while the settings are read", "while it is lifted"])
@@ -573,9 +573,101 @@ def test_starting_ends_only_the_stop_that_was_seen(panel, monkeypatch, moment):
     assert error_of(panel, op="start")["kept"] == "It stays off."       # a page that says nothing has seen nothing
 
 
+def test_three_stops_in_a_row_and_nobody_can_end_the_last(panel, monkeypatch):
+    """The first was on the page. The second comes before it is lifted, the third right after. The clock stands still."""
+    off, replace, marks = desktop_ipc.Off(panel.root), os.replace, []
+
+    def replacing(old, new):
+        if Path(new) == off.stop:
+            os.utime(old, (42, 42))
+        replace(old, new)
+
+    def stops():
+        off.ask()
+        marks.append(off.mark())
+
+    def lifting(old, new):
+        if Path(new).name == "STOP.ending":
+            stops()
+            replacing(old, new)
+            stops()
+        else:
+            replacing(old, new)
+    monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
+    stops()
+    first = marks[0]
+    monkeypatch.setattr(desktop_ipc.os, "replace", lifting)
+    assert not off.lift(first)
+    monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
+    last = off.mark()
+    assert len({*marks, last}) == 4 and "" not in marks and len({mark.partition("-")[2] for mark in (*marks, last)}) == 1
+    assert not any(off.lift(old) for old in marks) and off.mark() == last
+    assert off.lift(last) and not list(panel.root.glob("STOP*"))
+
+
+def test_a_stop_survives_a_full_disk_and_a_crash(panel, monkeypatch):
+    """The first was on the page, a second one came, and then nothing more can be written."""
+    off, replace = desktop_ipc.Off(panel.root), os.replace
+    off.ask()
+    first, ask = off.mark(), off.ask
+
+    def full():
+        raise OSError("disk full")
+
+    def replacing(old, new):
+        if Path(new) == off.ending:
+            ask()
+            monkeypatch.setattr(off, "ask", full)
+        replace(old, new)
+    monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
+    with pytest.raises(OSError):
+        off.lift(first)
+    monkeypatch.undo()
+    assert not off.stop.exists() and off.exists() and off.mark() not in ("", first)
+    now = dashboard.status(panel.root)
+    assert now["stopped"] and now["stop"] == off.mark()
+    with pytest.raises(dashboard.Problem):
+        desktop.serve(panel.root)
+    assert not off.lift(first) and off.lift(now["stop"]) and not off.exists() and not list(panel.root.glob("STOP*"))
+
+
+def test_a_reader_on_windows_only_delays_the_end_of_a_stop(panel, monkeypatch):
+    off, unlink, tries = desktop_ipc.Off(panel.root), os.unlink, []
+
+    def busy(path):
+        tries.append(path)
+        if len(tries) < 3:
+            raise PermissionError
+        unlink(path)
+    off.ask()
+    monkeypatch.setattr(desktop_ipc.os, "unlink", busy)
+    assert off.lift(off.mark()) and len(tries) == 3 and not off.exists()
+
+
+def test_a_stop_made_by_hand_counts_too(panel):
+    off = desktop_ipc.Off(panel.root)
+    off.stop.touch()
+    os.utime(off.stop, ns=(1, 1))
+    first = off.mark()
+    off.stop.touch()
+    assert first and off.mark() != first and not off.lift(first) and off.lift(off.mark())
+
+
+def test_asked_to_stop_is_never_shown_as_running(panel, monkeypatch):
+    """The broker answered, and then the Stop came."""
+    def answers(root, message, timeout=0):
+        desktop_ipc.Off(root).ask()
+        return {"windows": [{"sessions": [], "until": 1}], "since": 1}
+    monkeypatch.setattr(dashboard.ipc, "call", answers)
+    now = dashboard.status(panel.root)
+    assert not now["online"] and now["stopped"] and not now["windows"] and now["since"] is None
+
+
 def test_a_pause_that_takes_too_long_starts_and_saves_nothing(panel, brokers, monkeypatch):
     monkeypatch.setattr(dashboard, "STOP_SECONDS", .2)
-    brokers[0].obeys = False
+    brokers[0].release.set()
+    brokers[0].thread.join(5)
+    brokers[0] = Broker(panel.root, obeys=False)
     before = workflow.load(panel.root)
     with pytest.raises(dashboard.Problem) as caught:
         save(panel, window=10)

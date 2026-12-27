@@ -24,7 +24,7 @@ function picture(state) {
     line = (d, kind) => `<path class="${kind}" d="${d}"/>`,
     screen = on
       ? `<g class="done"><path d="M19 58l3 3 6-7M19 82l3 3 6-7M19 106l3 3 6-7"/></g><text x="38" y="62">read footer.html</text><text x="38" y="86">changed 2 files</text><text x="38" y="110">14 tests passed</text>`
-      : `<text x="18" y="66">${state === "waits" ? "waits for your phone" : "nothing runs now"}</text>`;
+      : `<text x="18" y="66">${state === "waits" ? "waits for your phone" : "no new requests"}</text>`;
   return `<figure class="way ${state}"><svg viewBox="30 18 990 312" aria-hidden="true" focusable="false">
 ${line(LINES.before, "strand")}${line(LINES.goldBefore, "gold")}${line(LINES.after, "strand then")}${line(LINES.goldAfter, "gold then")}
 <g transform="translate(40 104)"><path class="bubble" d="M18 0H232a18 18 0 0 1 18 18V86a18 18 0 0 1-18 18H64L38 128V104H18A18 18 0 0 1 0 86V18A18 18 0 0 1 18 0Z"/><text x="22" y="45">Start a session and fix</text><text x="22" y="69">the footer of the website.</text></g>
@@ -33,5 +33,5 @@ ${line(LINES.before, "strand")}${line(LINES.goldBefore, "gold")}${line(LINES.aft
 <text class="strong" x="12" y="54" font-size="14">Approve?</text><text class="strong" x="12" y="74" font-size="11">start_codex_session</text>
 <rect class="yes" x="12" y="98" width="70" height="34" rx="17"/><text class="on-yes" x="47" y="119.5" font-size="12.5" text-anchor="middle">Approve</text><rect class="no" x="88" y="98" width="46" height="34" rx="17"/><text class="soft" x="111" y="119.5" font-size="12.5" text-anchor="middle">Deny</text></g></g>
 <g class="window" transform="translate(742 92)"><rect class="body" width="264" height="150" rx="12"/><path class="bar" d="M0 34V12A12 12 0 0 1 12 0H252a12 12 0 0 1 12 12V34Z"/><g class="dots"><circle cx="18" cy="17" r="4.5"/><circle cx="33" cy="17" r="4.5"/><circle cx="48" cy="17" r="4.5"/></g><text class="title" x="132" y="21.5" text-anchor="middle">Codex, website</text>${screen}</g></svg>
-<figcaption><ol>${STEPS_TEXT.map(([name, text], i) => `<li><svg viewBox="0 0 28 28" aria-hidden="true" focusable="false">${ICONS[i]}</svg><div><strong>${name}</strong> <span>${text}</span></div></li>`).join("")}</ol></figcaption></figure>`;
+<figcaption><p>The picture shows an example.</p><ol>${STEPS_TEXT.map(([name, text], i) => `<li><svg viewBox="0 0 28 28" aria-hidden="true" focusable="false">${ICONS[i]}</svg><div><strong>${name}</strong> <span>${text}</span></div></li>`).join("")}</ol></figcaption></figure>`;
 }

@@ -48,35 +48,69 @@ def let_go(root, seconds):
             time.sleep(.1)
 
 
+def _patiently(change, *paths):
+    """Windows doesn't let go of a file that somebody is reading this very moment."""
+    for left in range(20, -1, -1):
+        try:
+            return change(*paths)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(.05)
+
+
 class Off:
     """What the broker looks at to know whether it should end: the owner's Stop, or a short pause of our own
-    for new settings or an update. Two files, so that ending a pause can never undo a Stop."""
+    for new settings or an update. Two files, so that ending a pause can never undo a Stop. A third one is only
+    there while a Stop is being ended. Until that is settled it counts as a Stop, also after a crash or on a full disk."""
 
     def __init__(self, root):
-        self.stop, self.pause = root / "STOP", root / "PAUSE"
+        self.stop, self.ending, self.pause = root / "STOP", root / "STOP.ending", root / "PAUSE"
 
     def exists(self):
-        return self.stop.exists() or self.pause.exists()
+        return self.stopped() or self.pause.exists()
+
+    def stopped(self):
+        return self.stop.exists() or self.ending.exists() or self.stop.exists()     # it may change its name meanwhile
+
+    def ask(self):
+        """The owner's Stop. Each has a name of its own, and takes its place in one step when it is complete."""
+        name = uuid.uuid4().hex
+        new = self.stop.with_name("STOP." + name)
+        new.write_text(name)
+        _patiently(os.replace, new, self.stop)
 
     def mark(self):
-        """Which Stop this is: stopping again gives another mark. Empty if there is none."""
-        try:
-            return str(self.stop.stat().st_mtime_ns)
-        except FileNotFoundError:
-            return ""
+        """Which Stop this is: its name, and its time for one that somebody made by hand. Empty if there is none."""
+        return _mark(self.stop) or _mark(self.ending) or _mark(self.stop)
 
     def lift(self, seen):
         """End the Stop with this mark, and only that one. False if there is another. Needs the lock."""
         if self.mark() != seen:
             return False
         if seen:
-            taken = self.stop.with_name("STOP.lifted")
-            os.replace(self.stop, taken)            # one step, so a Stop that comes now makes a file of its own
-            if str(taken.stat().st_mtime_ns) != seen:
-                os.replace(taken, self.stop)
+            if self.stop.exists():
+                _patiently(os.replace, self.stop, self.ending)      # one step, so a Stop that comes now makes a file of its own
+            if _mark(self.ending) != seen:
+                self.ask()                          # never the file from before: it could hide one that came since
+                _patiently(os.unlink, self.ending)
                 return False
-            taken.unlink()
+            _patiently(os.unlink, self.ending)
         return True
+
+    def clear(self):
+        """Whatever Stop there is, because the owner typed that."""
+        for path in (self.stop, self.ending):
+            if path.exists():
+                _patiently(os.unlink, path)
+
+
+def _mark(path):
+    try:
+        with path.open("rb") as file:
+            return f"{file.read(32).hex()}-{os.fstat(file.fileno()).st_mtime_ns}"
+    except FileNotFoundError:
+        return ""
 
 
 def connect(root):

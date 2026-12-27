@@ -73,7 +73,10 @@ def status(root):
     stop = off.mark()
     # Asked to stop is not stopped: only then the lock is looked at, so that a start is never in the way of this.
     stopping = off.exists() and not ipc.let_go(root, 0)
-    return dict(verified=bool(verified), busy=busy, online=busy or "windows" in snap, windows=snap.get("windows", []), since=snap.get("since"),
+    # Asked to stop comes first: the broker may have answered a moment before.
+    asked = bool(stop) or off.exists()
+    return dict(verified=bool(verified), busy=busy and not asked, online=(busy or "windows" in snap) and not asked,
+                windows=[] if asked else snap.get("windows", []), since=None if asked else snap.get("since"),
                 stopped=bool(stop) and not stopping, stopping=stopping, stop=stop,
                 sessions=policy.sessions.overview(root / "managed"),
                 keys=read_rows(root / "passkeys.db",
@@ -241,10 +244,9 @@ def start(root, seen="", resume=False):
     """Start the broker because the owner said so, or, with `resume`, after a pause of our own. `seen` is the
     mark of the Stop the owner had in front of them. Only that one ends. A later one counts, also while it starts."""
     off = ipc.Off(root)
-    stop = off.stop
     with ipc.owner(root), desktop.logged(root):
         policy.load(root)
-        if resume and stop.exists():
+        if resume and off.stopped():
             return
         if not resume and not off.lift(seen):
             raise Problem("Voice Broker was stopped in the meantime, so it wasn't started.",
@@ -257,7 +259,7 @@ def start(root, seen="", resume=False):
                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     until = time.monotonic() + START_SECONDS
     while time.monotonic() < until:
-        if stop.exists() or "windows" in ipc.call(root, {"op": "snapshot"}, timeout=.4):
+        if off.stopped() or "windows" in ipc.call(root, {"op": "snapshot"}, timeout=.4):
             return
         if proc.poll() is not None:
             raise Problem("Voice Broker stopped right after starting.", last_words(root) or "Open the log below for the reason.",
@@ -269,7 +271,7 @@ def start(root, seen="", resume=False):
 
 def stop(root):
     """The owner's Stop. Answers only when the broker is really gone."""
-    ipc.Off(root).stop.touch()
+    ipc.Off(root).ask()
     if not ipc.let_go(root, STOP_SECONDS):
         raise Problem("Voice Broker hasn't stopped yet.", "It is finishing something. Wait a moment, then refresh.",
                       kept="It takes no new requests.", action="refresh")
