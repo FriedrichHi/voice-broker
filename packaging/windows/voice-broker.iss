@@ -576,28 +576,37 @@ begin
   if DirExists(Part('.new')) and not DirExists(Part('')) then RenameSoon(Part('.old'), Part(''));
 end;
 
+function IconsLeft: Boolean;
+begin
+  Result := IconIs(ExpandConstant('{userprograms}\{#Name}.lnk'), Part('\python\pythonw.exe')) or
+    IconIs(ExpandConstant('{userdesktop}\{#Name}.lnk'), Part('\python\pythonw.exe'));
+end;
+
 { Whether anything of a first installation is still there. }
 function Left: Boolean;
 begin
-  Result := DirExists(Part('')) or DirExists(Part('.new')) or
+  Result := DirExists(Part('')) or DirExists(Part('.new')) or IconsLeft or
     FileExists(ExpandConstant('{app}\unins000.exe')) or FileExists(ExpandConstant('{app}\unins000.dat'));
 end;
 
-{ A first installation that didn't work leaves nothing that could be opened. }
+{ A first installation that didn't work leaves nothing that could be opened. The remover goes last, so that Windows
+  can still remove what couldn't be deleted here. }
 procedure TakeBack;
 var
   I: Integer;
+  Gone: Boolean;
 begin
   Log('Taking the first installation back');
-  RemoveIcon('{userprograms}');
-  RemoveIcon('{userdesktop}');
-  if Discard(Part('')) and Discard(Part('.new')) then
-    for I := 1 to 10 do begin
-      DeleteFile(ExpandConstant('{app}\unins000.exe'));
+  Gone := Discard(Part('')) and Discard(Part('.new'));
+  for I := 1 to 10 do begin
+    RemoveIcon('{userprograms}');
+    RemoveIcon('{userdesktop}');
+    if Gone and not IconsLeft and
+       (DeleteFile(ExpandConstant('{app}\unins000.exe')) or not FileExists(ExpandConstant('{app}\unins000.exe'))) then
       DeleteFile(ExpandConstant('{app}\unins000.dat'));
-      if not Left then break;
-      Sleep(500);
-    end;
+    if not Left then break;
+    Sleep(500);
+  end;
   { Windows must not list something that isn't there. While something is left, the entry stays: with it, this installer
     takes the folder again. }
   if not Left then begin
