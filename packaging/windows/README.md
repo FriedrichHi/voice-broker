@@ -15,7 +15,7 @@ It only installs. The guided setup is the program's own first start, because ins
 
 - A first installation starts nothing by itself. Only the last page offers to open the program.
 - An update copies the new version beside the old one. Only when all of it is there and loads, the two change names, and a Voice Broker that ran is started again. Until then the old one stays complete, whatever happens. If the computer goes off exactly between the two names, the next run of the installer puts the old one back.
-- It never ends an agent or a Voice Broker with other settings. It looks for them and says so, and the last word has Windows: a folder can't change its name while a program in it runs. Only connections of assistants and an open settings page are ended.
+- It never ends an agent or a Voice Broker with other settings. It looks for them and says so, and the last word has Windows: the program's folder gets another name, and then its Python has to be free. Windows doesn't open the file of a running program for writing. Only connections of assistants and an open settings page are ended.
 - Removing it takes the program, its icons and its own start entry. The settings folder stays, and it says where. The folder `Voice Broker` itself belongs to the installer: files somebody puts into `program` there go with it.
 - It only uses an empty folder or its own, and never puts an older version over a newer one.
 - An installation from the source code (`VoiceBrokerRuntime`) isn't touched. The settings page says that it is there and how to remove it.

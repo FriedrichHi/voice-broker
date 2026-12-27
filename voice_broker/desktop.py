@@ -287,11 +287,9 @@ def leave(root):
     if not ipc.let_go(root, 0):
         pause = ipc.Off(root).pause          # the owner's own Stop stays what it is
         pause.touch()
-        try:
-            if not ipc.let_go(root, STOP_SECONDS):
-                return STUCK
-        finally:
-            pause.unlink(missing_ok=True)
+        if not ipc.let_go(root, STOP_SECONDS):
+            return STUCK                    # the pause stays: it ends when it can, and the next start clears it
+        pause.unlink(missing_ok=True)
         found = STOPPED
         if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
             return STOPPED_BUT_WORKING

@@ -145,8 +145,10 @@ begin
 end;
 
 { -- what runs ------------------------------------------------------------------------------------
-  The proof that nothing of ours runs is the folder itself: Windows doesn't rename a folder while a program
-  in it runs or a file in it is open. What follows only makes the way there friendlier. }
+  The proof that nothing of ours runs is in two steps, see MoveAside: the program's folder gets another name, so
+  nothing new can start from it, and then its Python has to be free. Windows renames the folder of a running
+  program without a word, but doesn't let anybody write into the program's file. What follows only makes the
+  way there friendlier. }
 
 function EndsWith(Text, Ending: String): Boolean;
 begin
@@ -197,6 +199,53 @@ begin
     Result := RenameFile(Before, After);
     if Result then Exit;
     Sleep(500);
+  end;
+end;
+
+{ Whether no program runs with the Python in this folder. Nothing is written: Windows refuses already to open the
+  file of a running program for that. A virus scanner may hold one for a moment, so it is asked for a while. }
+function Unused(Folder: String): Boolean;
+var
+  Found: TFindRec;
+  Names: TStringList;
+  Stream: TFileStream;
+  I, J: Integer;
+begin
+  Names := TStringList.Create;
+  try
+    if FindFirst(Folder + '\python\python*', Found) then
+      try
+        repeat
+          if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then Names.Add(Folder + '\python\' + Found.Name);
+        until not FindNext(Found);
+      finally
+        FindClose(Found);
+      end;
+    for J := 1 to 16 do begin
+      Result := True;
+      for I := 0 to Names.Count - 1 do
+        try
+          Stream := TFileStream.Create(Names[I], fmOpenReadWrite or fmShareExclusive);
+          Stream.Free;
+        except
+          Result := False;
+          if J = 16 then Log('In use: ' + Names[I] + ', ' + GetExceptionMessage);
+        end;
+      if Result then Exit;
+      Sleep(500);
+    end;
+  finally
+    Names.Free;
+  end;
+end;
+
+{ Gives the program's folder another name, but only keeps it that way if nothing runs in it. }
+function MoveAside: Boolean;
+begin
+  Result := RenameSoon(Part(''), Part('.old'));
+  if Result and not Unused(Part('.old')) then begin
+    RenameSoon(Part('.old'), Part(''));
+    Result := False;
   end;
 end;
 
@@ -292,9 +341,11 @@ begin
   if (Result = '') and DirExists(Part('')) then begin
     { There and back: the proof that nothing runs, before anything is copied. }
     DelTree(Part('.old'), True, True, True);
-    if not RenameSoon(Part(''), Part('.old')) then
+    if not MoveAside then
       Result := IN_USE
-    else if not RenameSoon(Part('.old'), Part('')) then
+    else
+      RenameSoon(Part('.old'), Part(''));
+    if not DirExists(Part('')) then
       Result := 'Windows did not give the folder of Voice Broker its name back.' + #13#10 + #13#10 +
         'Rename the folder yourself from program.old to program:' + #13#10 + ExpandConstant('{app}');
   end;
@@ -319,15 +370,17 @@ end;
 { The new program takes the place of the old one. False if everything is as it was before. }
 function ChangeOver: Boolean;
 var
-  Old: Boolean;
+  Old, Free: Boolean;
 begin
   Result := False;
   Old := DirExists(Part(''));
+  Free := True;
   if Old then begin
     Running(True);                                         { an assistant may have connected again }
-    if not RenameSoon(Part(''), Part('.old')) then Exit;
+    Free := MoveAside;
+    if not Free and DirExists(Part('')) then Exit;
   end;
-  Result := RenameSoon(Part('.new'), Part('')) and Loads;
+  Result := Free and RenameSoon(Part('.new'), Part('')) and Loads;
   if Result or not Old then Exit;
   if DirExists(Part('')) then RenameSoon(Part(''), Part('.new'));
   if not RenameSoon(Part('.old'), Part('')) then
@@ -458,8 +511,8 @@ begin
     Trouble := StopAll;
     if (Trouble = '') and DirExists(Part('')) then begin
       DelTree(Part('.old'), True, True, True);
-      { From here on nothing of it can run any more, or the folder would not have given up its name. }
-      if not RenameSoon(Part(''), Part('.old')) then Trouble := IN_USE;
+      { From here on nothing of it runs, and nothing of it can start. }
+      if not MoveAside then Trouble := IN_USE;
     end;
     if Trouble <> '' then begin
       StartAgain;

@@ -56,14 +56,15 @@ foreach ($name in 'python', 'program') {
 Assert ((Install -More "/DIR=`"$foreign`"") -ne 0) 'refuses a folder that holds other files'
 Assert (@(Get-ChildItem $foreign -Recurse -File).Count -eq 2) 'and leaves those files alone'
 
-# The installer that sees nothing and believes nobody. Windows has to stop it: a folder doesn't change its name
-# while a program in it runs. Whoever runs there may be an agent.
+# The installer that sees nothing and believes nobody. Windows has to stop it: the file of a running program
+# can't be opened for writing. Whoever runs there may be an agent.
 $blind = Join-Path $Trials 'trial-blind.exe'
 $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1'
 Assert ((Install $blind) -eq 0) 'a first installation works'
 $somebody = Start-Process $python -ArgumentList '-I', '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
 Start-Sleep 2
 Assert ((Install $blind) -ne 0) 'an update that notices nothing is still refused while something runs'
+Assert ((Test-Path $python) -and !(Test-Path "$app\program.old")) 'and the program has its name back'
 $code = Remove
 Assert ($code -ne 0 -and !$somebody.HasExited) "and so is removing, with exit code $code"
 & $python -I -c "import voice_broker.server, mcp, webauthn"
