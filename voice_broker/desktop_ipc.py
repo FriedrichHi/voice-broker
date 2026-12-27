@@ -48,6 +48,17 @@ def let_go(root, seconds):
             time.sleep(.1)
 
 
+def _swap(old, new):
+    """Windows doesn't let go of a file that somebody is reading this very moment."""
+    for left in range(20, -1, -1):
+        try:
+            return os.replace(old, new)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(.05)
+
+
 class Off:
     """What the broker looks at to know whether it should end: the owner's Stop, or a short pause of our own
     for new settings or an update. Two files, so that ending a pause can never undo a Stop."""
@@ -59,17 +70,19 @@ class Off:
         return self.stop.exists() or self.pause.exists()
 
     def ask(self):
-        """The owner's Stop. Each one leaves its own trace, also when two come at the same moment."""
-        with self.stop.open("ab") as file:
-            file.write(b".")
+        """The owner's Stop. Each has a name of its own, and takes its place in one step when it is complete."""
+        name = uuid.uuid4().hex
+        new = self.stop.with_name("STOP." + name)
+        new.write_text(name)
+        _swap(new, self.stop)
 
     def mark(self, path=None):
-        """Which Stop this is: stopping again gives another mark. Empty if there is none."""
+        """Which Stop this is: its name, and its time for one that somebody made by hand. Empty if there is none."""
         try:
-            found = (path or self.stop).stat()
+            with open(path or self.stop, "rb") as file:
+                return f"{file.read(32).hex()}-{os.fstat(file.fileno()).st_mtime_ns}"
         except FileNotFoundError:
             return ""
-        return f"{found.st_mtime_ns}-{found.st_size}"
 
     def lift(self, seen):
         """End the Stop with this mark, and only that one. False if there is another. Needs the lock."""
@@ -77,7 +90,7 @@ class Off:
             return False
         if seen:
             taken = self.stop.with_name("STOP.lifted")
-            os.replace(self.stop, taken)            # one step, so a Stop that comes now makes a file of its own
+            _swap(self.stop, taken)                 # one step, so a Stop that comes now makes a file of its own
             if self.mark(taken) != seen:
                 self.ask()                          # never the file from before: it could hide one that came since
                 return False

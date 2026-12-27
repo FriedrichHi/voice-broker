@@ -75,7 +75,8 @@ def status(root):
     stopping = off.exists() and not ipc.let_go(root, 0)
     # Asked to stop comes first: the broker may have answered a moment before.
     asked = bool(stop) or off.exists()
-    return dict(verified=bool(verified), busy=busy and not asked, online=(busy or "windows" in snap) and not asked, windows=snap.get("windows", []), since=snap.get("since"),
+    return dict(verified=bool(verified), busy=busy and not asked, online=(busy or "windows" in snap) and not asked, 
+                windows=[] if asked else snap.get("windows", []), since=None if asked else snap.get("since"),
                 stopped=bool(stop) and not stopping, stopping=stopping, stop=stop,
                 sessions=policy.sessions.overview(root / "managed"),
                 keys=read_rows(root / "passkeys.db",

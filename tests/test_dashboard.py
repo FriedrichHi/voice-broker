@@ -574,41 +574,61 @@ def test_starting_ends_only_the_stop_that_was_seen(panel, monkeypatch, moment):
 
 
 def test_three_stops_in_a_row_and_nobody_can_end_the_last(panel, monkeypatch):
-    """The first was on the page. The second comes before it is lifted, the third right after."""
-    off, replace = desktop_ipc.Off(panel.root), os.replace
-    off.ask()
-    first, marks = off.mark(), []
+    """The first was on the page. The second comes before it is lifted, the third right after. The clock stands still."""
+    off, replace, marks = desktop_ipc.Off(panel.root), os.replace, []
 
     def replacing(old, new):
-        off.ask()
-        marks.append(off.mark())
+        if Path(new) == off.stop:
+            os.utime(old, ns=(42, 42))
         replace(old, new)
+
+    def stops():
         off.ask()
         marks.append(off.mark())
+
+    def lifting(old, new):
+        if Path(new).name == "STOP.lifted":
+            stops()
+            replacing(old, new)
+            stops()
+        else:
+            replacing(old, new)
     monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
+    stops()
+    first = marks[0]
+    monkeypatch.setattr(desktop_ipc.os, "replace", lifting)
     assert not off.lift(first)
-    monkeypatch.undo()
-    assert off.mark() not in ("", first, *marks) and not any(off.lift(old) for old in (first, *marks)) and off.stop.exists()
-    frozen = off.stop.stat().st_mtime_ns            # a clock that stands still doesn't matter
-    before = off.mark()
-    off.ask()
-    os.utime(off.stop, ns=(frozen, frozen))
-    assert off.mark() != before and off.lift(off.mark()) and not off.stop.exists()
+    monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
+    last = off.mark()
+    assert len({*marks, last}) == 4 and "" not in marks and all(mark.endswith("-42") for mark in (*marks, last))
+    assert not any(off.lift(old) for old in marks) and off.mark() == last
+    assert off.lift(last) and not list(panel.root.glob("STOP*"))
+
+
+def test_a_stop_made_by_hand_counts_too(panel):
+    off = desktop_ipc.Off(panel.root)
+    off.stop.touch()
+    os.utime(off.stop, ns=(1, 1))
+    first = off.mark()
+    off.stop.touch()
+    assert first and off.mark() != first and not off.lift(first) and off.lift(off.mark())
 
 
 def test_asked_to_stop_is_never_shown_as_running(panel, monkeypatch):
     """The broker answered, and then the Stop came."""
     def answers(root, message, timeout=0):
         desktop_ipc.Off(root).ask()
-        return {"windows": [], "since": 1}
+        return {"windows": [{"sessions": [], "until": 1}], "since": 1}
     monkeypatch.setattr(dashboard.ipc, "call", answers)
     now = dashboard.status(panel.root)
-    assert not now["online"] and now["stopped"]
+    assert not now["online"] and now["stopped"] and not now["windows"] and now["since"] is None
 
 
 def test_a_pause_that_takes_too_long_starts_and_saves_nothing(panel, brokers, monkeypatch):
     monkeypatch.setattr(dashboard, "STOP_SECONDS", .2)
-    brokers[0].obeys = False
+    brokers[0].release.set()
+    brokers[0].thread.join(5)
+    brokers[0] = Broker(panel.root, obeys=False)
     before = workflow.load(panel.root)
     with pytest.raises(dashboard.Problem) as caught:
         save(panel, window=10)
