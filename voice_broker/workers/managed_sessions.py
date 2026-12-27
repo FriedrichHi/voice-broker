@@ -609,6 +609,9 @@ def codex_command(thread, folder):
         "--ignore-rules",
         "--ignore-user-config",
         *(part for key in off for part in ("--disable", key)),
+        # Codex sends usage reports unless told otherwise, and --ignore-user-config drops the owner's own "no".
+        "-c",
+        "analytics.enabled=false",
         "-c",
         'sandbox_mode="workspace-write"',
         "-c",
