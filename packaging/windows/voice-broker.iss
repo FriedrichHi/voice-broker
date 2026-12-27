@@ -383,8 +383,8 @@ begin
   if (Answer = WORKING) or (Answer = STOPPED_BUT_WORKING) then
     Result := AGENT_WORKS
   else if Answer = STUCK then
-    Result := 'Voice Broker is running and did not stop.' + #13#10 + #13#10 +
-      'Open it, choose Stop Voice Broker, then try again. The program was not changed.'
+    Result := 'Voice Broker is running and did not stop, or somebody is still setting it up in a terminal.' + #13#10 + #13#10 +
+      'Finish that, or open it and choose Stop Voice Broker. Then try again. The program was not changed.'
 #ifndef Blind
   else if Updating and (Answer <> 0) and (Answer <> STOPPED) and Imports then
     Result := UNCLEAR
@@ -696,9 +696,10 @@ begin
     if (Trouble = '') and DirExists(Part('')) then begin
       { A name of its own, so that a version kept for a repair isn't touched before this is certain. From here on
         nothing of it runs, and nothing of it can start. }
-      if not (Discard(Part('.gone')) and MoveAside('.gone')) then
-        Trouble := IN_USE
-      else if not Discard(Part('.gone')) and FileExists(Part('.gone\python\python.exe')) then begin
+      if not (Discard(Part('.gone')) and MoveAside('.gone')) then begin
+        Trouble := IN_USE;
+        if not DirExists(Part('')) then Trouble := NOT_BACK;
+      end else if not Discard(Part('.gone')) and FileExists(Part('.gone\python\python.exe')) then begin
         Trouble := IN_USE;
         if not RenameSoon(Part('.gone'), Part('')) then Trouble := NOT_BACK;
       end;
