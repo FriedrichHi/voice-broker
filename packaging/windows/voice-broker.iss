@@ -138,7 +138,8 @@ const
   AGENT_WORKS = 'An agent is working right now, and this would cut it off.' + #13#10 + #13#10 +
     'Wait until it is done, or let your assistant interrupt it. Then try again. Nothing was changed.';
   NOT_BACK = 'Windows did not give the folder of Voice Broker its name back.' + #13#10 + #13#10 +
-    'Restart the computer, then run this installer again. Your settings and records were not touched.';
+    'Restart the computer, then run this installer again. If Voice Broker ran before, open it afterwards and start it. ' +
+    'Your settings and records were not touched.';
   UNCLEAR = 'Voice Broker could not say whether something of it is running.' + #13#10 + #13#10 +
     'Open it: it says what is wrong, often with its settings folder. Then try again. Nothing was changed.';
   IN_USE = 'Something of Voice Broker is still running: an agent, a Voice Broker with other settings, or a connected assistant.' + #13#10 + #13#10 +
@@ -607,7 +608,7 @@ begin
   else if DirExists(Part('.old')) then
     { Neither is in its place, or the damaged one still is. The next run finds out which one is good. }
     SuppressibleMsgBox('The version from before could not be put back, so Voice Broker does not work right now. Your settings and records were not touched.' + #13#10 + #13#10 +
-      'Restart the computer, then run this installer again.', mbError, MB_OK, IDOK)
+      'Restart the computer, then run this installer again. If Voice Broker ran before, open it afterwards and start it.', mbError, MB_OK, IDOK)
   else begin
     Discard(Part('.new'));
     if KnownVersion <> '' then RegWriteStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion);
