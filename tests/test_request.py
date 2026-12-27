@@ -290,6 +290,10 @@ def test_a_passkey_request_still_takes_the_passkey(made, phone):
     assert phone(f"/c/{got['id']}/confirm", credential={"id": "wrong"}, page=True, **key)[0] == 403
     assert broker.store.get(got["id"])["state"] == st.PENDING and len(asked) == 1
     assert phone(f"/c/{got['id']}/confirm", credential={"id": "right"}, page=True, **key) == (200, {"ok": True, "state": st.DONE})
+    # The answer got lost, and the owner tries again: the page learns what came of the first one, and nothing runs twice.
+    status, again = phone(f"/c/{got['id']}/options", **key)
+    assert status == 403 and again["state"] == st.DONE and len(asked) == 2
+    assert "state" not in phone(f"/c/{got['id']}/options", token="x" * 43)[1]
 
 
 def test_the_pages_put_everything_in_as_text_and_the_buttons_last():

@@ -284,9 +284,9 @@ def _ends(minutes: int) -> str:
 
 
 def _what(cfg: Config, name: str) -> str:
-    """What a covered action does, after its name, when its settings have plain words for it."""
-    action = cfg.actions[name]
-    return ": " + plain.first_sentence(action.description) if action.says and action.description.isprintable() else ""
+    """What a covered action does, after its name, if its description is one line."""
+    said = cfg.actions[name].description
+    return ": " + plain.first_sentence(said) if said.strip() and said.isprintable() else ""
 
 
 def _window_plan(cfg: Config, action: Action, command: Any, values: dict[str, str]) -> Plan:
@@ -864,7 +864,7 @@ class Broker:
             self._settle(rec, st.EXPIRED, "expired", source)
             return None, {"ok": False, "reason": "this request expired"}
         if rec["state"] != st.PENDING:
-            return None, {"ok": False, "reason": f"this request is already {rec['state']}"}
+            return None, {"ok": False, "reason": f"this request is already {rec['state']}", "state": rec["state"]}
         return rec, None
 
     @staticmethod

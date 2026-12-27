@@ -116,7 +116,7 @@ SCRIPT = r"""(() => {
     catch { throw unsure(); }
     if (r.status >= 500) throw unsure();
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(sentence(j.reason || j.error || ('error ' + r.status)));
+    if (!r.ok) throw Object.assign(new Error(sentence(j.reason || j.error || ('error ' + r.status))), {state: j.state});
     return j;
   };
   const ask = (what) => what.catch(() => { throw new Error('Your phone didn\'t confirm the passkey.'); });
@@ -144,7 +144,10 @@ SCRIPT = r"""(() => {
           response: {clientDataJSON: b64(c.response.clientDataJSON), attestationObject: b64(c.response.attestationObject),
                      transports: c.response.getTransports ? c.response.getTransports() : []}}});
         enrolButton.disabled = true; done('Passkey added.', 'Try it on your computer, under Phone.', 10);
-      } catch (e) { msg('No passkey was added.', e.message, true); }
+      } catch (e) {
+        if (e.unsure) msg('It isn\'t clear whether the passkey was added.', 'Look on your computer, under Phone, before you try again.', true);
+        else msg('No passkey was added.', e.message, true);
+      }
     };
     return;
   }
@@ -201,6 +204,7 @@ SCRIPT = r"""(() => {
     tick();
     if (d.expires_in > 0) buttons(true);
   }).catch(e => { $('says').textContent = 'There is nothing to answer here'; over(); msg(e.unsure ? 'This page can\'t reach your computer.' : e.message, e.unsure ? 'Check that both are online, then open it from the message again.' : '', true); });
+  const NOT_APPROVED = 'Not approved.';
   const CAME = {
     done: () => ['Approved.', after || 'It ran without an error. Your assistant gets the result.'],
     failed: () => ['Approved, but it ended with an error.', 'Your assistant can tell you more. Look at what happened before you ask for it again.'],
@@ -217,6 +221,8 @@ SCRIPT = r"""(() => {
     buttons(false); answered = true;
     try { await what(); clearInterval(ticking); $('left').textContent = ''; }
     catch (e) {
+      // It was approved before: this answer is the second one, after the first got lost on the way.
+      if (not === NOT_APPROVED && ['approved', ...Object.keys(CAME)].includes(e.state)) { over(); return approved(e); }
       answered = false;
       msg(e.unsure ? 'No answer from your computer.' : not, e.message, true);
       if (Date.now() < ends) buttons(true); else over();
@@ -231,7 +237,7 @@ SCRIPT = r"""(() => {
     approved(await post('/c/' + id + '/confirm', {token, page: true, credential: {id: a.id, rawId: b64(a.rawId), type: a.type,
       response: {clientDataJSON: b64(a.response.clientDataJSON), authenticatorData: b64(a.response.authenticatorData),
                  signature: b64(a.response.signature), userHandle: a.response.userHandle ? b64(a.response.userHandle) : null}}}));
-  }, 'Not approved.');
+  }, NOT_APPROVED);
   no.onclick = () => answer(async () => {
     await post('/decide', {id, token, decision: 'deny'});
     done('Denied. Nothing ran.', 'Your assistant sees that you said no.', 5);
