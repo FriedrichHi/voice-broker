@@ -87,6 +87,9 @@ def quoted(text: str) -> str:
                 pieces[-1] = kept + blank
                 pieces.append(rest)
                 width = _columns(rest)
+                if width + columns > QUOTE_WIDTH:   # a wide character after a word that fills the line
+                    pieces.append("")
+                    width = 0
             pieces[-1] += ch
             width += columns
         shown += [QUOTE_MARK + pieces[0], *(MORE_MARK + piece for piece in pieces[1:])]
@@ -366,7 +369,7 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
     label, says = plain.action_words(action, values, target)
     # Only the managed worker finds a session by a name that is the only one of its kind. Elsewhere two can share one,
     # and their folders tell them apart.
-    managed = name.endswith(("_codex_session", "_hermes_session"))
+    managed = action.resolve[:1] in (("codex-resolve",), ("hermes-resolve",))
     usual = (action.tier == "B" and plain.names_everything(action, target) and (managed or not action.resolve)
              and not any(plain.slash_words(text) for _, text in texts)
              and all(visible(values[pname]) == values[pname] for pname, kind in action.params if kind != "text"))

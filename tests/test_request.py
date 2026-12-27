@@ -11,7 +11,7 @@ import urllib.request
 
 import pytest
 
-from voice_broker import config, core, desktop, desktop_policy as policy, escalate, pages, plain, server, store as st
+from voice_broker import config, core, desktop, desktop_policy as policy, escalate, notify, pages, plain, server, store as st
 from voice_broker.audit import Audit
 from voice_broker.notify import NtfyNotifier
 from voice_broker.runner import Result
@@ -154,6 +154,11 @@ def test_the_sentence_and_the_time_stay_however_long_the_text_is(made):
         broker.decide(got["id"], token(sent[-1]), "deny")
 
 
+def test_a_very_long_sentence_leaves_room_for_the_time():
+    head = notify.fitting_head("Word " * 800, "Sent 12:00:00. Answer within 2 minutes, or nothing happens.", "exact", True)
+    assert "Answer within 2 minutes" in head and len(head.encode()) < 1200
+
+
 def test_a_step_in_a_window_names_its_target_first(made):
     broker, sent, _ = made
     got = ask(broker, "worker.window", minutes="5", sessions="footer")
@@ -167,11 +172,11 @@ def test_a_step_in_a_window_names_its_target_first(made):
 def test_two_sessions_of_one_name_elsewhere_are_told_apart_by_their_line(made):
     """Only the managed worker finds a name that is the only one. With any other one the line has to be seen."""
     cfg = made[2]
-    action = config._action("home.message", {"tier": "B", "argv": ["say", "{resolved}", "{text}"], "resolve": ["find", "{session}"],
-                                             "params": {"session": "session", "text": "text"}, "says": "Message {target}."}, {})
-    cfg = dataclasses.replace(cfg, actions={**cfg.actions, action.name: action})
-    for folder in ("/srv/one", "/srv/two"):
-        line = f"42:7 | work | {folder}"
+    for name, shape in (("home.message", "42:7 | work | {}"), ("home.message_codex_session", "codex " + "a1" * 8 + " - | work | {}")):
+        action = config._action(name, {"tier": "B", "argv": ["say", "{resolved}", "{text}"], "resolve": ["find", "{session}"],
+                                       "params": {"session": "session", "text": "text"}, "says": "Message {target}."}, {})
+        cfg = dataclasses.replace(cfg, actions={**cfg.actions, action.name: action})
+        line = shape.format("/srv/one")
         plan = core.build_plan(cfg, {"kind": "action", "target": action.name,
                                      "command": core.params_command({"session": "work", "text": "long " * 200, core.RESOLVED: line})})
         assert plan.says == "Message “work”." and not plan.usual and not plan.brief and plan.details.startswith("Target, as found on that machine just now: " + line)
@@ -224,7 +229,7 @@ def test_ending_says_when_the_transcript_goes(made):
     assert "Its transcript is deleted." in policy.actions(["codex"], "/srv/website", True)["worker.end_codex_session"]["says"]
 
 
-@pytest.mark.parametrize("text", ["Read the ten newest texts in the folder incoming.", "x" * 100, "word " + "x" * 80 + " end", " " * 90, "語" * 50, "a\tb " * 30, "ends in blanks" + " " * 40, ""])
+@pytest.mark.parametrize("text", ["Read the ten newest texts in the folder incoming.", "x" * 100, "word " + "x" * 80 + " end", " " * 90, "語" * 50, "a\tb " * 30, " " + "x" * 35 + "語", "ends in blanks" + " " * 40, ""])
 def test_long_lines_break_between_words_and_keep_every_character(text):
     lines = core.quoted(text).split("\n")
     assert lines[0].startswith("> ") and all(line.startswith(">> ") for line in lines[1:])

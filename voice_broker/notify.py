@@ -22,6 +22,7 @@ URGENT_PRIORITY = 5
 # notification and all of it on the page; one that is approved from the notification itself must
 # fit whole or is not sent at all.
 MAX_MESSAGE_BYTES = 3500
+MAX_SENTENCE_BYTES = 1000  # of the plain words, in a message that only leads to the page
 CUT_NOTE = "\n[... cut here; open it to read all of it]"
 CUT_NOTICE = "\n[... shortened. The parameters of the request are in the audit file.]"  # it has no page to open
 
@@ -116,6 +117,8 @@ def fitting_head(says: str, queue: str, details: str, page_only: bool = False) -
     words never make a request too long to show. With `page_only` nothing is approved here and the page
     shows all of it, so the words stay and what follows them is cut."""
     if page_only:
+        if len(says.encode()) > MAX_SENTENCE_BYTES:     # the time below it has to stay in view
+            says = says.encode()[:MAX_SENTENCE_BYTES].decode(errors="ignore") + " [...]"
         return plain.head(says, queue) if says else ""
     for head in (plain.head(says, queue), plain.head(says)):
         if says and len((head + details).encode()) <= MAX_MESSAGE_BYTES:
