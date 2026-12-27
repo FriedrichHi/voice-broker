@@ -527,7 +527,8 @@ begin
   end;
   if (Result = '') and not (Discard(Part('.new')) and Discard(Part('.gone'))) then
     Result := IN_USE;
-  if (Result <> '') and not StartAgain then
+  { Without its folder it can't start, and there is nothing to open. }
+  if (Result <> '') and (Result <> NOT_BACK) and not StartAgain then
     Result := Result + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
 end;
 
@@ -705,7 +706,7 @@ begin
       end;
     end;
     if Trouble <> '' then begin
-      if not StartAgain then Trouble := Trouble + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
+      if (Trouble <> NOT_BACK) and not StartAgain then Trouble := Trouble + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
       SuppressibleMsgBox(Trouble, mbError, MB_OK, IDOK);
       Abort;
     end;
