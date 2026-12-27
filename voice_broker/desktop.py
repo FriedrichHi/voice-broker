@@ -23,7 +23,6 @@ from voice_broker.store import Store
 
 EMPTY_PROFILE = '{"format":1}\n'
 STOP_SECONDS = 10
-WRITING_SECONDS = 2
 # What `quit` says to the installer, which can only read a number.
 WAS_OFF, STOPPED, WORKING, STUCK, STOPPED_BUT_WORKING = 0, 10, 11, 12, 13
 SETUP_MUTEX, SYNCHRONIZE = "VoiceBrokerSetup-71B5396C", 0x100000
@@ -180,6 +179,7 @@ def serve(root):
         off = ipc.Off(root)
         if off.stopped():
             raise Problem("Voice Broker was stopped and stays off.", "Start it on its page, or run voice-desktop enable first.", kept=UNCHANGED)
+        ipc.whose(root, sys.prefix)
         off.pause.unlink(missing_ok=True)       # left over: whoever paused it has let go of the lock
         cfg = policy.load(root)
         settings = json.loads((root / "desktop.json").read_bytes())
@@ -285,14 +285,16 @@ def leave(root):
     managed, found = root / "managed", WAS_OFF
     if policy.sessions.working(managed):
         return WORKING
-    # A settings page holds the lock only while it writes. What keeps it for longer is the broker.
-    if not ipc.let_go(root, WRITING_SECONDS):
-        pause = ipc.Off(root).pause          # the owner's own Stop stays what it is
-        pause.touch()
+    if not ipc.let_go(root, 0):
+        broker = ipc.whose(root)
+        if broker and broker != sys.prefix:
+            return WAS_OFF                  # it belongs to another installation, and none of our files are in use
+        pause = ipc.Off(root).pause         # the owner's own Stop stays what it is
+        if broker:
+            pause.touch()
         if not ipc.let_go(root, STOP_SECONDS):
             return STUCK                    # the pause stays: it ends when it can, and the next start clears it
-        # After the owner's own Stop it isn't started again, so it counts as off.
-        found = WAS_OFF if ipc.Off(root).stopped() else STOPPED
+        found = STOPPED if broker and not ipc.Off(root).stopped() else WAS_OFF
         try:
             pause.unlink(missing_ok=True)
         except OSError:

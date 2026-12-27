@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import threading
 import time
 import tomllib
@@ -39,6 +40,7 @@ def broker(root):
 
     def hold():
         with ipc.owner(root):
+            ipc.whose(root, sys.prefix)
             held.set()
             while not (ipc.Off(root).exists() and obeys.is_set()):
                 time.sleep(.01)
@@ -228,6 +230,39 @@ def test_a_page_that_saves_is_waited_for_and_is_no_broker(root, monkeypatch):
     begun.wait(5)
     assert leave(root) == desktop.WAS_OFF and not (root / "PAUSE").exists()
     thread.join(5)
+
+
+def test_somebody_at_the_terminal_is_no_broker_however_long_it_takes(root, monkeypatch):
+    monkeypatch.setattr(desktop, "STOP_SECONDS", .5)
+    begun, done = threading.Event(), threading.Event()
+
+    def types():
+        with desktop.changing(root):
+            begun.set()
+            done.wait(10)
+    thread = threading.Thread(target=types)
+    thread.start()
+    begun.wait(5)
+    assert leave(root) == desktop.STUCK and not (root / "PAUSE").exists()       # so an update waits, and starts nothing afterwards
+    done.set()
+    thread.join(5)
+    assert leave(root) == desktop.WAS_OFF
+
+
+def test_a_broker_of_another_installation_is_left_alone(root, broker):
+    ipc.whose(root, "/somewhere/else")
+    assert leave(root) == desktop.WAS_OFF and not ipc.let_go(root, 0) and not (root / "PAUSE").exists()
+
+
+def test_the_broker_says_whose_it_is_and_the_next_one_with_the_lock_clears_that(root):
+    threading.Thread(target=lambda: desktop.serve(root), daemon=True).start()
+    until = time.monotonic() + 10
+    while ipc.whose(root) != sys.prefix and time.monotonic() < until:
+        time.sleep(.05)
+    assert ipc.whose(root) == sys.prefix and leave(root) == desktop.STOPPED
+    ipc.whose(root, "left over from a crash")
+    with ipc.owner(root):
+        assert ipc.whose(root) == ""
 
 
 def test_the_installer_is_noticed_also_after_the_first_look(root, monkeypatch):

@@ -322,7 +322,6 @@ function Complete(Checksum: String): Boolean;
 var
   Code: Integer;
 begin
-  ExtractTemporaryFile('check.py');
   Result := Exec(Part('\python\python.exe'), Trim('-I "' + ExpandConstant('{tmp}\check.py') + '" "' + Part('') + '" ' + Checksum), ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
   if not Result then Log('Files of the program are missing or damaged');
 end;
@@ -506,6 +505,8 @@ begin
   Result := FolderTrouble;
   if Result = '' then Result := FileInTheWay;
   if Result <> '' then Exit;
+  { Now, because a full disk would show here, and nothing has been stopped yet. }
+  ExtractTemporaryFile('check.py');
   { Without a program in its place there is nothing to ask. }
   if not DirExists(Part('')) then Result := Repair;
   if Result = '' then Result := StopAll(True);
@@ -693,8 +694,8 @@ begin
       if not (Discard(Part('.gone')) and MoveAside('.gone')) then
         Trouble := IN_USE
       else if not Discard(Part('.gone')) and FileExists(Part('.gone\python\python.exe')) then begin
-        RenameSoon(Part('.gone'), Part(''));
         Trouble := IN_USE;
+        if not RenameSoon(Part('.gone'), Part('')) then Trouble := NOT_BACK;
       end;
     end;
     if Trouble <> '' then begin
