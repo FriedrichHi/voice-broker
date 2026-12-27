@@ -6,6 +6,7 @@ on:
     paths:
       - 'packaging/windows/**'
       - 'voice_broker/**'
+      - 'tests/test_windows_package.py'
       - 'pyproject.toml'
       - '.github/workflows/windows-installer.yml'
   workflow_dispatch:

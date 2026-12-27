@@ -1,6 +1,9 @@
-; The Windows installer. build.py collects the files and calls this with Version, WindowsVersion, Python and Files.
+; The Windows installer. build.py collects the files and calls this with Version, WindowsVersion, Python, Files and Manifest.
 ; It only puts the program there: the guided setup is Voice Broker's own first start, because installers that come
 ; through winget or a store run without showing anything.
+#ifndef Manifest
+  #error build.py calls this with the checksum of files.txt
+#endif
 #define Name "Voice Broker"
 #define Home "https://github.com/FriedrichHi/voice-broker"
 
@@ -126,6 +129,10 @@ const
   UNINSTALL_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1';
   AGENT_WORKS = 'An agent is working right now, and this would cut it off.' + #13#10 + #13#10 +
     'Wait until it is done, or let your assistant interrupt it. Then try again. Nothing was changed.';
+  NOT_BACK = 'Windows did not give the folder of Voice Broker its name back.' + #13#10 + #13#10 +
+    'Restart the computer, then run this installer again. Your settings and records were not touched.';
+  UNCLEAR = 'Voice Broker could not say whether something of it is running.' + #13#10 + #13#10 +
+    'Open it: it says what is wrong, often with its settings folder. Then try again. Nothing was changed.';
   IN_USE = 'Something of Voice Broker is still running: an agent, a Voice Broker with other settings, or a connected assistant.' + #13#10 + #13#10 +
     'Let agents finish, close Codex, Hermes and other assistants, then try again. The program was not changed.';
 
@@ -202,25 +209,46 @@ begin
   end;
 end;
 
+{ The programs and libraries of the Python in this folder, programs first. False if the folder can't be read. }
+function Runtime(Folder: String; Names: TStringList): Boolean;
+var
+  Found: TFindRec;
+  Pass: Integer;
+  Name: String;
+begin
+  Result := True;
+  if not DirExists(Folder + '\python') then Exit;
+  for Pass := 1 to 2 do begin
+    { Every folder has "." and "..", so finding nothing means that it can't be read. }
+    if not FindFirst(Folder + '\python\*', Found) then begin
+      Result := False;
+      Exit;
+    end;
+    try
+      repeat
+        Name := Lowercase(Found.Name);
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0) and (Pos('python', Name) = 1) and
+           (((Pass = 1) and EndsWith(Name, '.exe')) or ((Pass = 2) and EndsWith(Name, '.dll'))) then
+          Names.Add(Folder + '\python\' + Found.Name);
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+  end;
+end;
+
 { Whether no program runs with the Python in this folder. Nothing is written: Windows refuses already to open the
   file of a running program for that. A virus scanner may hold one for a moment, so it is asked for a while. }
 function Unused(Folder: String): Boolean;
 var
-  Found: TFindRec;
   Names: TStringList;
   Stream: TFileStream;
   I, J: Integer;
 begin
+  Result := False;
   Names := TStringList.Create;
   try
-    if FindFirst(Folder + '\python\python*', Found) then
-      try
-        repeat
-          if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then Names.Add(Folder + '\python\' + Found.Name);
-        until not FindNext(Found);
-      finally
-        FindClose(Found);
-      end;
+    if not Runtime(Folder, Names) then Exit;
     for J := 1 to 16 do begin
       Result := True;
       for I := 0 to Names.Count - 1 do
@@ -239,6 +267,49 @@ begin
   end;
 end;
 
+{ Deletes a program for good. Its Python goes first, piece by piece: Windows doesn't delete the file of a running
+  program, so one that has begun in the last moment stops this before it could lose anything. }
+function Discard(Folder: String): Boolean;
+var
+  Names: TStringList;
+  I: Integer;
+begin
+  Result := True;
+  if not DirExists(Folder) then Exit;
+  Names := TStringList.Create;
+  try
+    Result := Runtime(Folder, Names);
+    for I := 0 to Names.Count - 1 do
+      if Result and not DeleteFile(Names[I]) then begin
+        Log('Still in use, so it stays: ' + Names[I]);
+        Result := False;
+      end;
+  finally
+    Names.Free;
+  end;
+  if Result then DelTree(Folder, True, True, True);
+end;
+
+{ Whether the program in its place can load its parts. }
+function Imports: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(Part('\python\python.exe'), '-I -c "import voice_broker.server, voice_broker.dashboard, voice_broker.mcp_adapter"',
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then Log('The program does not load');
+end;
+
+{ Also what is only used later has to be there, and be what was packed. With the checksum of the list: exactly the
+  program this installer brings. }
+function Complete(Checksum: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(Part('\python\python.exe'), Trim('-I "' + Part('\check.py') + '" ' + Checksum), ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then Log('Files of the program are missing or damaged');
+end;
+
 { Gives the program's folder another name, but only keeps it that way if nothing runs in it. }
 function MoveAside: Boolean;
 begin
@@ -249,8 +320,30 @@ begin
   end;
 end;
 
-{ Stops the broker. Empty when the way is free, otherwise what to tell the person. }
-function StopAll: String;
+{ What a power cut can leave: no program in its place, or two. Then the good one gets the place. Empty if all is well.
+  The broker has to be stopped before. }
+function Repair: String;
+begin
+  Result := '';
+  if not DirExists(Part('.old')) then Exit;
+  if DirExists(Part('')) then begin
+    if Imports and Complete('') then begin
+      { Only cleaning up was left to do. }
+      if not Discard(Part('.old')) then Result := IN_USE;
+      Exit;
+    end;
+    Log('The program in its place is damaged, the one from before comes back');
+    if not (Unused(Part('')) and Discard(Part('.new')) and RenameSoon(Part(''), Part('.new'))) then begin
+      Result := IN_USE;
+      Exit;
+    end;
+  end;
+  if not RenameSoon(Part('.old'), Part('')) then Result := NOT_BACK;
+end;
+
+{ Stops the broker. Empty when the way is free, otherwise what to tell the person. An answer nobody knows is no yes
+  to an update: the broker might not be started again afterwards. }
+function StopAll(Updating: Boolean): String;
 var
   Answer: Integer;
 begin
@@ -267,7 +360,12 @@ begin
     Result := AGENT_WORKS
   else if Answer = STUCK then
     Result := 'Voice Broker is running and did not stop.' + #13#10 + #13#10 +
-      'Open it, choose Stop Voice Broker, then try again. The program was not changed.';
+      'Open it, choose Stop Voice Broker, then try again. The program was not changed.'
+#ifndef Blind
+  else if Updating and (Answer <> 0) and (Answer <> STOPPED) and Imports then
+    Result := UNCLEAR
+#endif
+  ;
   if Result = '' then Result := Running(False);
   if Result = '' then Running(True);
 end;
@@ -388,42 +486,32 @@ begin
   Result := FolderTrouble;
   if Result = '' then Result := FileInTheWay;
   if Result <> '' then Exit;
-  { Left over when the computer went off: between the two renames, or during copying or cleaning up. }
-  if not DirExists(Part('')) and DirExists(Part('.old')) then RenameFile(Part('.old'), Part(''));
-  Result := StopAll;
+  { Without a program in its place there is nothing to ask. }
+  if not DirExists(Part('')) then Result := Repair;
+  if Result = '' then Result := StopAll(True);
+  if Result = '' then Result := Repair;
   if (Result = '') and DirExists(Part('')) then begin
     { There and back: the proof that nothing runs, before anything is copied. }
-    DelTree(Part('.old'), True, True, True);
     if not MoveAside then
       Result := IN_USE
     else
       RenameSoon(Part('.old'), Part(''));
     if not DirExists(Part('')) then
-      Result := 'Windows did not give the folder of Voice Broker its name back.' + #13#10 + #13#10 +
-        'Rename the folder yourself from program.old to program:' + #13#10 + ExpandConstant('{app}');
+      Result := NOT_BACK;
   end;
-  if Result = '' then
-    DelTree(Part('.new'), True, True, True)
-  else
-    StartAgain;
+  if (Result = '') and not Discard(Part('.new')) then
+    Result := IN_USE;
+  if (Result <> '') and not StartAgain then
+    Result := Result + #13#10 + #13#10 + 'It was stopped for this and did not start again. Open it to see why.';
 end;
 
-{ Whether the program in its place can load all of its parts. }
+{ Whether the new program is all there and works. }
 function Loads: Boolean;
-var
-  Code: Integer;
 begin
 #ifdef Broken
   DeleteFile(Part('\python\Lib\site-packages\voice_broker\server.py'));
 #endif
-  Result := Exec(Part('\python\python.exe'), '-I -c "import voice_broker.server, voice_broker.dashboard, voice_broker.mcp_adapter"',
-    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
-  if not Result then Log('The new version does not load');
-  if Result then begin
-    { Also what is only used later has to be there, and be what was packed. }
-    Result := Exec(Part('\python\python.exe'), '-I "' + Part('\check.py') + '"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
-    if not Result then Log('Files of the new version are missing or damaged');
-  end;
+  Result := Imports and Complete('{#Manifest}');
 end;
 
 { The new program takes the place of the old one. False if everything is as it was before. }
@@ -453,8 +541,13 @@ begin
   Log('Taking the first installation back');
   RemoveIcon('{userprograms}');
   RemoveIcon('{userdesktop}');
-  DelTree(Part(''), True, True, True);
-  DelTree(Part('.new'), True, True, True);
+  Discard(Part(''));
+  Discard(Part('.new'));
+  { Windows must not list something that isn't there. }
+  RegDeleteKeyIncludingSubkeys(HKCU, UNINSTALL_KEY);
+  DeleteFile(ExpandConstant('{app}\unins000.exe'));
+  DeleteFile(ExpandConstant('{app}\unins000.dat'));
+  RemoveDir(ExpandConstant('{app}'));
   SuppressibleMsgBox('Voice Broker could not be installed: some of its files are missing or damaged. Nothing was started.' + #13#10 + #13#10 +
     'A virus scanner may have taken them. Look at what it says, then run this installer again.', mbError, MB_OK, IDOK);
 end;
@@ -462,12 +555,13 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Update: Boolean;
+  Again: String;
 begin
   if CurStep <> ssPostInstall then Exit;
   Finished := True;
   Update := DirExists(Part(''));
   if ChangeOver then begin
-    DelTree(Part('.old'), True, True, True);
+    Discard(Part('.old'));                                  { what stays, the next run takes away }
     if not StartAgain then
       SuppressibleMsgBox('Voice Broker is updated, but it did not start again.' + #13#10 + #13#10 + 'Open it to see why.', mbInformation, MB_OK, IDOK);
     Exit;
@@ -476,10 +570,11 @@ begin
   if not Update then
     TakeBack
   else begin
-    DelTree(Part('.new'), True, True, True);
+    Discard(Part('.new'));
     if KnownVersion <> '' then RegWriteStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion);
-    StartAgain;
-    SuppressibleMsgBox('The new version could not take its place, so the version from before is still there. Your settings are the same.' + #13#10 + #13#10 +
+    Again := '';
+    if not StartAgain then Again := ' It did not start again, so open it to see why.';
+    SuppressibleMsgBox('The new version could not take its place, so the version from before is still there.' + Again + ' Your settings are the same.' + #13#10 + #13#10 +
       'Close Codex, Hermes and other assistants, then run this installer again.', mbError, MB_OK, IDOK);
   end;
 end;
@@ -563,11 +658,16 @@ var
 begin
   if CurUninstallStep = usUninstall then begin
     Trouble := FileInTheWay;
-    if Trouble = '' then Trouble := StopAll;
+    if Trouble = '' then Trouble := StopAll(False);
+    if Trouble = '' then Trouble := Repair;
     if (Trouble = '') and DirExists(Part('')) then begin
-      DelTree(Part('.old'), True, True, True);
       { From here on nothing of it runs, and nothing of it can start. }
-      if not MoveAside then Trouble := IN_USE;
+      if not MoveAside then
+        Trouble := IN_USE
+      else if not Discard(Part('.old')) then begin
+        RenameSoon(Part('.old'), Part(''));
+        Trouble := IN_USE;
+      end;
     end;
     if Trouble <> '' then begin
       StartAgain;

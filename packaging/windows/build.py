@@ -89,6 +89,7 @@ def listed(program):
     sys.path.insert(0, str(HERE))
     import check
     (program / check.LIST).write_text(check.listing(program), encoding="utf-8", newline="\n")
+    return hashlib.sha256((program / check.LIST).read_bytes()).hexdigest()
 
 
 def collect(folder):
@@ -101,13 +102,13 @@ def collect(folder):
     for name, there in (("LICENSE", "LICENSE.txt"), ("NOTICE.md", "NOTICE.txt")):    # Windows opens these with a click
         shutil.copy(BASE / name, program / there)
     pictures(folder)
-    listed(program)
+    return listed(program)
 
 
-def compile_installer(folder, *trial):
+def compile_installer(folder, manifest, *trial):
     compiler = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
     subprocess.run([str(compiler), "/Qp", *trial, f"/DVersion={version()}", f"/DWindowsVersion={windows_version(version())}",
-                    f"/DPython={PYTHON}", f"/DFiles={folder}", f"/O{folder}", str(HERE / "voice-broker.iss")], check=True)
+                    f"/DPython={PYTHON}", f"/DFiles={folder}", f"/DManifest={manifest}", f"/O{folder}", str(HERE / "voice-broker.iss")], check=True)
 
 
 def main():
@@ -117,13 +118,13 @@ def main():
     parser.add_argument("--trial", action="store_true", help="also three installers that go wrong on purpose, for try.ps1")
     args = parser.parse_args()
     folder = args.folder.resolve()
-    collect(folder)
+    manifest = collect(folder)
     if not args.collect:
-        compile_installer(folder)
+        compile_installer(folder, manifest)
     if args.trial:
-        compile_installer(folder, "/DTrial=halfway", "/DFailHalfway")     # stops after the files were copied
-        compile_installer(folder, "/DTrial=blind", "/DBlind")             # sees nothing that runs, whatever it asks
-        compile_installer(folder, "/DTrial=broken", "/DBroken")           # brings a program that can't load
+        compile_installer(folder, manifest, "/DTrial=halfway", "/DFailHalfway")     # stops after the files were copied
+        compile_installer(folder, manifest, "/DTrial=blind", "/DBlind")             # sees nothing that runs, whatever it asks
+        compile_installer(folder, manifest, "/DTrial=broken", "/DBroken")           # brings a program that can't load
 
 
 if __name__ == "__main__":

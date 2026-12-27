@@ -39,6 +39,7 @@ START_SECONDS = 20          # a slow computer may need a while to load the progr
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1"
 SLOW_SECONDS = 60           # for an allowed request that stops or starts the broker
 LOG_SHOWN = 20000
+CHANGES = {"send", "pair", "save", "apply", "autostart", "start"}
 NOT_SAVED = "No code was sent and nothing was saved."
 NOT_SURE = "Nothing was saved. The code may still arrive, but it won't count."
 
@@ -430,6 +431,8 @@ class Panel:
         desktop.check(root)
         self.expire()
         op = body["op"]
+        if op in CHANGES and desktop.in_setup():     # the installer ends this page, but never in the middle of saving
+            raise Problem("Voice Broker is being installed, updated or removed right now.", "Wait until that is done, then open it again.", kept=UNCHANGED)
         if op == "state":
             return self.view()
         if op == "status":

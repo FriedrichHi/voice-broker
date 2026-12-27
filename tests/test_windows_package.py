@@ -1,5 +1,6 @@
 """The Windows installer: what it asks the program, how it counts versions, and what goes into it."""
 from contextlib import closing
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -196,11 +197,38 @@ def test_the_list_of_checksums_finds_what_is_missing_or_changed(tmp_path):
     check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check)
     (tmp_path / "python").mkdir()
-    for name in ("check.py", "python/one.dll", "python/ü two.py"):
+    for name in (*check.NEEDED, "python/one.dll", "python/ü two.py"):
         (tmp_path / name).write_text(name, encoding="utf-8")
     (tmp_path / check.LIST).write_text(check.listing(tmp_path), encoding="utf-8")
-    assert check.damaged(tmp_path) == []
+    listed = (tmp_path / check.LIST).read_bytes()
+    assert check.damaged(tmp_path) == [] == check.damaged(tmp_path, hashlib.sha256(listed).hexdigest())
+    assert check.damaged(tmp_path, "0" * 64) == [check.LIST]
+    for short in (b"", listed[:listed.index(b"python/python")], listed[:200]):
+        (tmp_path / check.LIST).write_bytes(short)
+        assert check.damaged(tmp_path)
+    (tmp_path / check.LIST).write_bytes(listed)
     (tmp_path / "python/more.pyc").touch()                  # Python writes these itself
     (tmp_path / "python/one.dll").unlink()
     (tmp_path / "python/ü two.py").write_text("changed")
     assert check.damaged(tmp_path) == ["python/one.dll", "python/ü two.py"]
+
+
+def test_quit_keeps_its_answer_when_a_link_cannot_be_deleted(root, broker, monkeypatch):
+    link = root / "open-0123456789ab.html"
+    link.touch()
+
+    def held(path, missing_ok=False, unlink=Path.unlink):
+        if path == link:
+            raise PermissionError
+        unlink(path, missing_ok=missing_ok)
+    monkeypatch.setattr(Path, "unlink", held)
+    assert leave(root) == desktop.STOPPED
+
+
+def test_the_page_changes_nothing_while_the_installer_works(root, monkeypatch):
+    panel = dashboard.Panel(root)
+    monkeypatch.setattr(desktop, "in_setup", lambda: True)
+    for op in dashboard.CHANGES:
+        with pytest.raises(dashboard.Problem, match="installed, updated or removed"):
+            panel.act({"op": op})
+    assert panel.act({"op": "status"})["online"] is False

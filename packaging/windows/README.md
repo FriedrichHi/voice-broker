@@ -1,6 +1,6 @@
 # The Windows installer
 
-One file for Windows 10 and 11 (64-bit) that puts Voice Broker into the user's own programs folder, with its own Python. It needs no administrator rights, no Python and no internet connection. There is no release with it yet: every pull request that touches it builds one on GitHub and tries it there, and if that went well, the file can be downloaded from that run for 14 days. It isn't signed, so Windows warns before it opens it.
+One file for Windows 10 and 11 (64-bit) that puts Voice Broker into the user's own programs folder, with its own Python. It needs no administrator rights, no Python and no internet connection. There is no release with it yet: in the public repository, every pull request that touches it or the program builds one on GitHub and tries it there, and if that went well, the file can be downloaded from that run for 14 days. It isn't signed, so Windows warns before it opens it.
 
 It only installs. The guided setup is the program's own first start, because installers that come through winget run without showing anything.
 
@@ -15,7 +15,7 @@ It only installs. The guided setup is the program's own first start, because ins
 ## What it promises
 
 - A first installation starts nothing by itself. Only the last page offers to open the program.
-- An update copies the new version beside the old one. Only when all of it is there, they change names, and the new version has to load and every file has to have its checksum. Otherwise the old one gets its name back. A Voice Broker that ran is started again either way. A first installation that fails this check is taken away again. If the computer goes off exactly between the two names, the next run of the installer puts the old one back.
+- An update copies the new version beside the old one. Only when all of it is there, they change names, and the new version has to load and every file has to have its checksum. Otherwise the old one gets its name back. A Voice Broker that ran is started again either way. A first installation that fails this check is taken away again. If the computer goes off in between, the next run of the installer finds out which one is good and puts that in its place.
 - It never ends an agent or a Voice Broker with other settings. It looks for them and says so, and the last word has Windows: the program's folder gets another name, and then its Python has to be free. Windows doesn't open the file of a running program for writing. Only connections of assistants and an open settings page are ended.
 - Removing it takes the program, its icons and its own start entry. The settings folder stays, and it says where. The folder `Voice Broker` itself belongs to the installer: files somebody puts into `program` there go with it.
 - It only uses an empty folder or its own, and never puts an older version over a newer one.

@@ -293,9 +293,12 @@ def leave(root):
         found = STOPPED
         if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
             return STOPPED_BUT_WORKING
-    for link in root.iterdir():                      # the way into a settings page that ends as well
-        if re.fullmatch(r"open-[0-9a-f]{12}\.html", link.name):
-            link.unlink(missing_ok=True)
+    try:
+        for link in root.iterdir():                  # the way into a settings page that ends as well
+            if re.fullmatch(r"open-[0-9a-f]{12}\.html", link.name):
+                link.unlink(missing_ok=True)
+    except OSError:
+        pass                                         # it leads nowhere then, and what was found out counts
     return found
 
 

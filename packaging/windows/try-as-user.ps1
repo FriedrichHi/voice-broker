@@ -57,8 +57,9 @@ Assert ((Install -More "/DIR=`"$foreign`"") -ne 0) 'refuses a folder that holds 
 Assert (@(Get-ChildItem $foreign -Recurse -File).Count -eq 2) 'and leaves those files alone'
 
 # A first installation whose program is damaged.
-Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -ne 0) 'a damaged first installation says so'
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9) 'a damaged first installation says so'
 Assert (!(Test-Path (Join-Path $app 'program')) -and !(Test-Path (Join-Path $app 'program.new')) -and !(Test-Path $icon)) 'and leaves nothing that could be opened'
+Assert (!(Test-Path $app) -and !(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1')) 'and Windows does not list it'
 
 # The installer that sees nothing and believes nobody. Windows has to stop it: the file of a running program
 # can't be opened for writing. Whoever runs there may be an agent.
@@ -77,7 +78,20 @@ Stop-Process -Id $somebody.Id
 Start-Sleep 1
 Assert ((Install) -eq 0) 'the real installer goes over it'
 
-# The computer went off exactly between the two names.
+# The computer went off exactly between the two names. The version from before is marked, and the new one is damaged:
+# so it has to be the marked one that is there again.
+$marked = Join-Path $app 'program\marked.txt'
+Set-Content $marked 'the version from before'
+Rename-Item (Join-Path $app 'program') 'program.old'
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $marked) -and !(Test-Path "$app\program.old")) 'the version from before is back after a power cut between the two names'
+# It went off right after the change, and the new one is damaged.
+Copy-Item -Recurse (Join-Path $app 'program') (Join-Path $app 'program.old')
+Remove-Item $marked, (Join-Path $app 'program\python\Lib\site-packages\voice_broker\notify.py')
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $marked) -and !(Test-Path "$app\program.old")) 'a damaged new version never costs the good one from before'
+# It went off right after the change, and the new one is fine.
+Copy-Item -Recurse (Join-Path $app 'program') (Join-Path $app 'program.old')
+Remove-Item (Join-Path $app 'program.old\python\python.exe'), $marked
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9 -and (Test-Path $python) -and !(Test-Path $marked) -and !(Test-Path "$app\program.old")) 'and what was left of cleaning up goes'
 Rename-Item (Join-Path $app 'program') 'program.old'
 Assert ((Install) -eq 0 -and (Test-Path $python) -and !(Test-Path "$app\program.old")) 'the next run repairs what a power cut left between the two names'
 
@@ -145,7 +159,7 @@ Assert (Wait-For { Test-Broker }) 'and it runs again'
 Assert (Test-Path $icon) 'with its icon'
 
 # A new version that can't even load must not stay.
-Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -ne 0) 'an update with a damaged program says so'
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -eq 9) 'an update with a damaged program says so'
 Assert (Test-Untouched) 'and the old program is back in its place'
 Assert (Wait-For { Test-Broker }) 'and runs again'
 
