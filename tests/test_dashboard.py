@@ -631,6 +631,19 @@ def test_a_stop_survives_a_full_disk_and_a_crash(panel, monkeypatch):
     assert not off.lift(first) and off.lift(now["stop"]) and not off.exists() and not list(panel.root.glob("STOP*"))
 
 
+def test_a_reader_on_windows_only_delays_the_end_of_a_stop(panel, monkeypatch):
+    off, unlink, tries = desktop_ipc.Off(panel.root), os.unlink, []
+
+    def busy(path):
+        tries.append(path)
+        if len(tries) < 3:
+            raise PermissionError
+        unlink(path)
+    off.ask()
+    monkeypatch.setattr(desktop_ipc.os, "unlink", busy)
+    assert off.lift(off.mark()) and len(tries) == 3 and not off.exists()
+
+
 def test_a_stop_made_by_hand_counts_too(panel):
     off = desktop_ipc.Off(panel.root)
     off.stop.touch()

@@ -48,11 +48,11 @@ def let_go(root, seconds):
             time.sleep(.1)
 
 
-def _swap(old, new):
+def _patiently(change, *paths):
     """Windows doesn't let go of a file that somebody is reading this very moment."""
     for left in range(20, -1, -1):
         try:
-            return os.replace(old, new)
+            return change(*paths)
         except PermissionError:
             if not left:
                 raise
@@ -78,7 +78,7 @@ class Off:
         name = uuid.uuid4().hex
         new = self.stop.with_name("STOP." + name)
         new.write_text(name)
-        _swap(new, self.stop)
+        _patiently(os.replace, new, self.stop)
 
     def mark(self):
         """Which Stop this is: its name, and its time for one that somebody made by hand. Empty if there is none."""
@@ -90,18 +90,19 @@ class Off:
             return False
         if seen:
             if self.stop.exists():
-                _swap(self.stop, self.ending)       # one step, so a Stop that comes now makes a file of its own
+                _patiently(os.replace, self.stop, self.ending)      # one step, so a Stop that comes now makes a file of its own
             if _mark(self.ending) != seen:
                 self.ask()                          # never the file from before: it could hide one that came since
-                self.ending.unlink()
+                _patiently(os.unlink, self.ending)
                 return False
-            self.ending.unlink()
+            _patiently(os.unlink, self.ending)
         return True
 
     def clear(self):
         """Whatever Stop there is, because the owner typed that."""
-        self.stop.unlink(missing_ok=True)
-        self.ending.unlink(missing_ok=True)
+        for path in (self.stop, self.ending):
+            if path.exists():
+                _patiently(os.unlink, path)
 
 
 def _mark(path):
