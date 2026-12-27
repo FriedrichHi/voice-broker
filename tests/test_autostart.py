@@ -107,6 +107,19 @@ def test_on_windows(monkeypatch):
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, autostart.RUN_KEY)
 
 
+@pytest.mark.parametrize("failed", ["whoami", "schtasks"])
+def test_a_helper_that_failed_is_not_believed(monkeypatch, failed):
+    """However good its answer looks. Then Windows doesn't say, and nothing is switched."""
+    answers = {"whoami": '"pc\\person","S-1-5-21-1"\n', "schtasks": '"\\VoiceBroker-S-1-5-21-1","N/A","Ready"\n'}
+    broken = []
+    monkeypatch.setattr(autostart.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    monkeypatch.setattr(autostart.subprocess, "run", lambda command, **_: SimpleNamespace(
+        stdout=answers[command[0]], returncode=int(command[0] in broken)))
+    assert autostart._task() is True
+    broken.append(failed)
+    assert autostart._task() is None
+
+
 def test_the_package_name_alone_starts_the_connection(monkeypatch):
     """An MCP client only knows `voice-broker`. Without `mcp` it stays the Linux service."""
     from voice_broker import desktop

@@ -72,11 +72,12 @@ def _task():
         return subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=10,
                               creationflags=subprocess.CREATE_NO_WINDOW)
     try:
-        sid = ask("whoami", "/user", "/fo", "csv", "/nh").stdout.strip().rsplit(",", 1)[-1].strip('"')
+        who = ask("whoami", "/user", "/fo", "csv", "/nh")
+        sid = who.stdout.strip().rsplit(",", 1)[-1].strip('"')
         listed = ask("schtasks", "/query", "/fo", "csv", "/nh")
     except (OSError, subprocess.SubprocessError):
         return None
-    if listed.returncode or not sid.startswith("S-1-"):
+    if who.returncode or listed.returncode or not sid.startswith("S-1-"):
         return None
     return f'"\\VoiceBroker-{sid}"' in listed.stdout
 

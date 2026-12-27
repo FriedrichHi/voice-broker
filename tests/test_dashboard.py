@@ -261,6 +261,15 @@ def test_cancelling_forgets_the_setup(panel, monkeypatch):
         panel.act(confirm)
 
 
+def test_an_older_page_cannot_cancel_a_newer_setup(panel, monkeypatch):
+    confirm = prepare(panel, monkeypatch)
+    for older in ("0" * 32, ""):                # its own code was replaced, or it knows of none
+        panel.act(dict(op="cancel", revision=older))
+        assert panel.act(dict(op="state"))["pending"]["revision"] == confirm["revision"]
+    panel.act(dict(op="cancel", revision=confirm["revision"]))
+    assert panel.act(dict(op="state"))["pending"] is None
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows wants .exe files")
 def test_a_switched_off_agent_may_be_missing(panel, monkeypatch, tmp_path):
     programs = {name: tmp_path / name for name in ("git", "codex", "hermes")}
