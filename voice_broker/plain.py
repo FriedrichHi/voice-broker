@@ -92,6 +92,19 @@ def head(says: str, queue: str = "") -> str:
     return says + ("\n" + queue if queue else "") + "\n\n"
 
 
+def answer_by(minutes: int) -> str:
+    return f"Answer within {minutes} minute{'' if minutes == 1 else 's'}, or nothing happens."
+
+
+def short_queue(waiting: list[dict[str, Any]], mine: str, label_of: Any, limit: int = 2) -> str:
+    """For the notification: what else waits, in one short line. The page has all of it (queue_line)."""
+    others = [r for r in waiting if r["id"] != mine]
+    if not others:
+        return ""
+    more = f"; and {len(others) - limit} more" if len(others) > limit else ""
+    return " Also waiting: " + "; ".join(label_of(r) for r in others[:limit]) + more + "."
+
+
 def queue_line(sent: str, mine: str, waiting: list[dict[str, Any]], label_of: Any, limit: int = 5) -> str:
     """When it was sent and, if more are waiting, which of them this is and what the others are.
     `waiting` is oldest first and includes this request; `label_of(record)` names a record."""

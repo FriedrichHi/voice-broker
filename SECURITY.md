@@ -32,6 +32,7 @@ The broker gives an assistant access to your machines, within limits. The main r
 - An approval belongs to one exact request, works once, expires after a few minutes and is void if the policy changed.
 - Text from the assistant is marked on the phone, line by line. Long lines are broken early, so that the mark isn't lost when the phone wraps them. With very large letters a phone can still wrap a line once more. The approval page also gives this text its own background. Hidden and look-alike blank characters are refused.
 - The Approve button is in the notification only if the text is short. Longer text is approved on the page that shows all of it.
+- That page keeps three things apart: what Voice Broker says, the text from the chat in a box of its own, and the exact request under **Details**. Details are open from the start for passkey requests, for windows, and whenever the plain sentence can't name everything. The buttons come after all of it.
 - With the Linux service: a setting in the policy file that the broker doesn't know, or a limit far out of range, keeps it from starting.
 - A window only covers the level B actions listed for it. It never covers level C or other windows. It ends on time, on Stop, on a restart and when the policy changes.
 - If the notice about an action inside a window can't be sent, the action doesn't run.
