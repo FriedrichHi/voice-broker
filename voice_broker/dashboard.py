@@ -417,7 +417,9 @@ class Panel:
             self.prepare(body)
             return self.awaiting()
         if op == "cancel":
-            self.pending = None
+            # A page names the setup it shows. An older one must not take away the code of a newer one.
+            if self.pending and body.get("revision", self.pending.revision) == self.pending.revision:
+                self.pending = None
             return {}
         if op == "pair":
             p = self.pending

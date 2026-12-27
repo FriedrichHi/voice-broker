@@ -781,7 +781,7 @@ async function act(id, seen = s?.stop) {
     return sendCode();
   }
   if (id === "cancel") {
-    await api("cancel");
+    await api("cancel", { revision: pending?.revision || "" });
     pending = null;
     return step("phone");
   }
