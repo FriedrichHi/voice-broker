@@ -35,6 +35,7 @@ TTL = 1800
 MAX_SETTINGS_BYTES = 32768
 CODE_SECONDS, CODE_TRIES, CODE_PAUSE = 300, 5, 30
 START_SECONDS = 20          # a slow computer may need a while to load the program
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1"
 SLOW_SECONDS = 60           # for an allowed request that stops or starts the broker
 LOG_SHOWN = 20000
 NOT_SAVED = "No code was sent and nothing was saved."
@@ -293,8 +294,15 @@ def size(path):
 
 
 def installed():
-    """Whether Windows' own list of installed apps can remove this: the installer puts its remover above the program's folder."""
-    return os.name == "nt" and (Path(sys.prefix).parents[1] / "unins000.exe").is_file()
+    """Whether Windows' own list of installed apps can remove this: it knows the folder above the program's."""
+    if os.name != "nt" or Path(sys.prefix).parent.name != "program":
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
+            return Path(winreg.QueryValueEx(key, "InstallLocation")[0]) == Path(sys.prefix).parent.parent
+    except OSError:
+        return False
 
 
 def older():
@@ -302,7 +310,8 @@ def older():
     if os.name != "nt" or "LOCALAPPDATA" not in os.environ:
         return None
     path = Path(os.environ["LOCALAPPDATA"]) / "VoiceBrokerRuntime"
-    return path if path.is_dir() and path.resolve() != Path(sys.prefix).resolve() else None
+    ours = (path / "Scripts/pythonw.exe").is_file() and (path / "Lib/site-packages/voice_broker").is_dir()
+    return path if ours and path.resolve() != Path(sys.prefix).resolve() else None
 
 
 def places(root):

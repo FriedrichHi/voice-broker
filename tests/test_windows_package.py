@@ -56,9 +56,9 @@ def test_quit_without_a_profile_or_a_broker_changes_nothing(root, tmp_path):
 
 
 def test_quit_stops_the_broker_and_lets_it_start_again(root, broker):
-    (root / "open-abc.html").touch()
+    (root / "open-0123456789ab.html").touch()
     assert leave(root) == desktop.STOPPED
-    assert not (root / "STOP").exists() and not (root / "open-abc.html").exists()
+    assert not (root / "STOP").exists() and not (root / "open-0123456789ab.html").exists()
 
 
 def test_quit_says_when_the_broker_does_not_stop(root, broker, monkeypatch):
@@ -93,6 +93,10 @@ def test_the_page_names_an_earlier_installation(root, tmp_path, monkeypatch):
     assert dashboard.older() is None and "older" not in [p["id"] for p in dashboard.places(root)]
     old = tmp_path / "VoiceBrokerRuntime"
     old.mkdir()
+    assert dashboard.older() is None            # some other folder of this name
+    (old / "Scripts").mkdir()
+    (old / "Scripts/pythonw.exe").touch()
+    (old / "Lib/site-packages/voice_broker").mkdir(parents=True)
     assert dashboard.older() == old and dashboard.places(root)[-1]["path"] == str(old)
     monkeypatch.setattr(dashboard.sys, "prefix", str(old))
     assert dashboard.older() is None            # it is the one that runs
@@ -110,7 +114,7 @@ def test_versions_grow_in_the_right_order(build):
     order = ["0.1.0a7", "0.1.0a10", "0.1.0b1", "0.1.0rc1", "0.1.0", "0.1.1a1", "0.2.0"]
     numbers = [tuple(map(int, build.windows_version(v).split("."))) for v in order]
     assert numbers == sorted(set(numbers)) and numbers[0] == (0, 1, 0, 7) and numbers[4] == (0, 1, 0, 100)
-    for odd in ("0.1.0a31", "0.1.0b0", "0.1", "0.1.0.dev1", "1.0.0+x"):
+    for odd in ("0.70000.0", "0.1.0a31", "0.1.0b0", "0.1", "0.1.0.dev1", "1.0.0+x"):
         with pytest.raises(ValueError):
             build.windows_version(odd)
     assert build.windows_version(build.version())
@@ -127,8 +131,10 @@ def test_what_goes_in_is_pinned_and_fits_the_program(build):
 def test_the_installer_and_the_program_mean_the_same(build):
     script = (WINDOWS / "voice-broker.iss").read_text()
     assert "AppId={{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}" in script and "PrivilegesRequired=lowest" in script
-    for name in ("STOPPED", "WORKING", "STUCK"):
+    for name in ("STOPPED", "WORKING", "STUCK", "STOPPED_BUT_WORKING"):
         assert re.search(rf"^  {name} = {getattr(desktop, name)};$", script, re.M)
+    assert f"MUTEX = '{desktop.SETUP_MUTEX}'" in script and f"SetupMutex={desktop.SETUP_MUTEX}" in script
+    assert dashboard.UNINSTALL_KEY in script
     assert dashboard.autostart.RUN_KEY in script and f"'{dashboard.autostart.NAME}'" in script
 
 
@@ -143,3 +149,43 @@ def test_quit_keeps_a_stop_of_the_owner(root, broker):
     (root / "STOP").touch()
     threading.Timer(.3, broker.set).start()
     assert leave(root) == desktop.STOPPED and (root / "STOP").exists() and not (root / "PAUSE").exists()
+
+
+def test_quit_says_that_it_stopped_even_if_an_agent_began_late(root, broker, monkeypatch):
+    """Otherwise nobody would know that the broker has to be started again."""
+    answers = iter([False, True])
+    monkeypatch.setattr(sessions, "working", lambda state: next(answers))
+    assert leave(root) == desktop.STOPPED_BUT_WORKING
+
+
+def test_quit_only_removes_its_own_links(root):
+    for name in ("open-0123456789ab.html", "open-letter.html"):
+        (root / name).touch()
+    assert leave(root) == desktop.WAS_OFF
+    assert not (root / "open-0123456789ab.html").exists() and (root / "open-letter.html").exists()
+
+
+def test_every_session_counts_not_only_the_last_fifty(root, monkeypatch):
+    managed = root / "managed"
+    monkeypatch.setattr(sessions, "STATE", managed)
+    with closing(sessions.database()) as db, db:
+        for n in range(70):
+            db.execute("INSERT INTO sessions(gen,agent,name,folder,turn,status,started,launched) VALUES(?,'codex',?,'/w',?,?,?,?)",
+                       (f"g{n}", f"n{n}", f"t{n}", "idle" if n else "starting", n, time.time()))
+    assert sessions.working(managed)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows' own sign that an installer runs")
+def test_nothing_starts_while_the_installer_works(root, capsys):
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    assert not desktop.in_setup()
+    handle = kernel.CreateMutexW(None, False, desktop.SETUP_MUTEX)
+    try:
+        assert desktop.in_setup() and desktop.main(["--profile", str(root), "serve"]) == 1
+        assert "being installed" in capsys.readouterr().err
+        assert desktop.main(["--profile", str(root), "quit"]) == desktop.WAS_OFF
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+    assert not desktop.in_setup()

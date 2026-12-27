@@ -60,7 +60,7 @@ New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' | New-ItemProperty -Nam
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $shell = New-Object -ComObject WScript.Shell
 function Press([string]$Window, [string]$Keys, [int]$Seconds = 2) {
-    if (!$shell.AppActivate($Window)) { Write-Host "No window called $Window" }
+    if (!$shell.AppActivate($Window)) { throw "No window called $Window" }
     Start-Sleep -Milliseconds 400
     [Windows.Forms.SendKeys]::SendWait($Keys)
     Start-Sleep $Seconds
@@ -99,4 +99,6 @@ Press 'Remove Voice Broker' '%y' 12
 Save-Picture 'dark-8-removed'
 Press 'Remove Voice Broker' '{ENTER}' 3
 Save-Picture 'dark-9-settings-stay'
+Press 'Voice Broker' '{ESC}' 2
+if (Test-Path (Join-Path $app 'program')) { throw 'Clicking through the removal removed nothing.' }
 exit 0

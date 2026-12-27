@@ -1,6 +1,6 @@
 # The Windows installer
 
-One file for Windows 10 and 11 (64-bit) that puts Voice Broker into the user's own programs folder, with its own Python. It needs no administrator rights, no Python and no internet connection. There is no release with it yet: every pull request that touches it builds one on GitHub and tries it there, and the file can be downloaded from that run for 14 days. It isn't signed, so Windows warns before it opens it.
+One file for Windows 10 and 11 (64-bit) that puts Voice Broker into the user's own programs folder, with its own Python. It needs no administrator rights, no Python and no internet connection. There is no release with it yet: every pull request that touches it builds one on GitHub and tries it there, and if that went well, the file can be downloaded from that run for 14 days. It isn't signed, so Windows warns before it opens it.
 
 It only installs. The guided setup is the program's own first start, because installers that come through winget run without showing anything.
 
@@ -13,14 +13,14 @@ It only installs. The guided setup is the program's own first start, because ins
 
 ## What it promises
 
-- Nothing runs and nothing starts by itself after installing.
-- An update stops a running Voice Broker and starts it again. Settings and records stay. While an agent works, or if Windows doesn't say which programs run, it changes nothing and says so.
-- An update sets the old program aside whole. If anything goes wrong, the old one is put back and runs again.
-- It only uses an empty folder or its own. Icons and start entries that aren't ours stay.
-- Removing it takes the program, its icons and its own start entry. Settings and records stay, and it says where.
+- A first installation starts nothing by itself. Only the last page offers to open the program.
+- An update copies the new version beside the old one. Only when all of it is there and loads, the two change names, and a Voice Broker that ran is started again. Until then the old one stays complete, whatever happens. If the computer goes off exactly between the two names, the next run of the installer puts the old one back.
+- It never ends an agent or a Voice Broker with other settings. It looks for them and says so, and the last word has Windows: a folder can't change its name while a program in it runs. Only connections of assistants and an open settings page are ended.
+- Removing it takes the program, its icons and its own start entry. The settings folder stays, and it says where. The folder `Voice Broker` itself belongs to the installer: files somebody puts into `program` there go with it.
+- It only uses an empty folder or its own, and never puts an older version over a newer one.
 - An installation from the source code (`VoiceBrokerRuntime`) isn't touched. The settings page says that it is there and how to remove it.
 
-Silent, as winget runs it: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. No desktop icon then, and the program isn't opened.
+Silent, with the switches winget uses: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. winget itself hasn't been tried. No desktop icon then, and the program isn't opened.
 
 ## Building it
 

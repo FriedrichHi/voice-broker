@@ -38,8 +38,8 @@ WizardSmallImageFile={#Files}\small.png
 WizardImageFileDynamicDark={#Files}\panel.png
 WizardSmallImageFileDynamicDark={#Files}\small.png
 
-; PrepareToInstall has closed everything by then. This is the net below it.
-CloseApplications=yes
+; What may be closed is decided in the code below, and nothing else closes anything.
+CloseApplications=no
 RestartApplications=no
 SetupLogging=yes
 SetupMutex=VoiceBrokerSetup-71B5396C
@@ -65,7 +65,7 @@ WelcomeLabel1=Ask in a chat. Approve on your phone. It gets done here.
 WelcomeLabel2=A chat such as Codex or Hermes can start and guide coding sessions on this computer, and Voice Broker asks you on your phone first.%n%nThis only puts the program here. You connect your phone afterwards, when you open it.
 WizardSelectTasks=Icons
 SelectTasksDesc=Where do you want to open Voice Broker from?
-SelectTasksLabel2=It is always in the Start menu.
+SelectTasksLabel2=It gets one in the Start menu, unless there is already something else with this name.
 WizardReady=Summary
 ClickNext=Nothing is changed until you choose Install.
 ReadyLabel1=Nothing has been changed yet.
@@ -87,99 +87,116 @@ UninstalledAll=%1 is removed.
 Name: desktopicon; Description: "Also put an icon on the desktop"; Flags: unchecked
 
 [Files]
-; Everything goes into one folder, so that an update can set the old one aside whole and put it back whole.
-Source: "{#Files}\program\*"; DestDir: "{app}\program"; Flags: recursesubdirs createallsubdirs ignoreversion
+; Copied beside the program that is there. Only when all of it is in place, the two change names.
+Source: "{#Files}\program\*"; DestDir: "{app}\program.new"; Flags: recursesubdirs createallsubdirs ignoreversion
 #ifdef FailHalfway
 ; Only for the trial: a file that isn't there stops the installation after everything above was copied.
-Source: "{src}\not-there"; DestDir: "{app}\program"; Flags: external
+Source: "{src}\not-there"; DestDir: "{app}\program.new"; Flags: external
 #endif
 
 [Icons]
 ; Removed in the code below, and only while they still are ours.
-Name: "{userprograms}\{#Name}"; Filename: "{app}\program\python\pythonw.exe"; Parameters: "-I -m voice_broker.desktop open"; WorkingDir: "{app}\program"; IconFilename: "{app}\program\voice-broker.ico"; Comment: "Is it running, stop and start it, and its settings"; Flags: uninsneveruninstall; Check: MayPutIcon('{userprograms}')
-Name: "{userdesktop}\{#Name}"; Filename: "{app}\program\python\pythonw.exe"; Parameters: "-I -m voice_broker.desktop open"; WorkingDir: "{app}\program"; IconFilename: "{app}\program\voice-broker.ico"; Comment: "Is it running, stop and start it, and its settings"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: MayPutIcon('{userdesktop}')
+Name: "{userprograms}\{#Name}"; Filename: "{app}\program\python\pythonw.exe"; Parameters: "-I -m voice_broker.desktop open"; WorkingDir: "{app}"; IconFilename: "{app}\program\voice-broker.ico"; Comment: "Is it running, stop and start it, and its settings"; Flags: uninsneveruninstall; Check: MayPutIcon('{userprograms}')
+Name: "{userdesktop}\{#Name}"; Filename: "{app}\program\python\pythonw.exe"; Parameters: "-I -m voice_broker.desktop open"; WorkingDir: "{app}"; IconFilename: "{app}\program\voice-broker.ico"; Comment: "Is it running, stop and start it, and its settings"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: MayPutIcon('{userdesktop}')
 
 [Run]
-Filename: "{app}\program\python\pythonw.exe"; Parameters: "-I -m voice_broker.desktop open"; WorkingDir: "{app}\program"; Description: "Open Voice Broker now"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\program\python\pythonw.exe"; Parameters: "-I -m voice_broker.desktop --after-setup open"; WorkingDir: "{app}"; Description: "Open Voice Broker now"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
-; Python writes its own quick copies beside the files.
+; The installer's own list names the folder that everything was copied to at first.
 Type: filesandordirs; Name: "{app}\program"
+Type: filesandordirs; Name: "{app}\program.new"
+Type: filesandordirs; Name: "{app}\program.old"
 
 [Code]
+#if VER < EncodeVer(6,7,0)
+  #error Inno Setup 6.7 or newer is needed.
+#endif
 const
-  { What "voice-desktop quit" answers. }
+  { What "voice-desktop quit" answers. Every other number means that it couldn't tell. }
   STOPPED = 10;
   WORKING = 11;
   STUCK = 12;
+  STOPPED_BUT_WORKING = 13;
+  { The program doesn't start while this is there, see desktop.py. }
+  MUTEX = 'VoiceBrokerSetup-71B5396C';
+  NOT_FINISHED = 9;
+  START = '-I -m voice_broker.desktop ';
   RUN_KEY = 'Software\Microsoft\Windows\CurrentVersion\Run';
   UNINSTALL_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1';
   AGENT_WORKS = 'An agent is working right now, and this would cut it off.' + #13#10 + #13#10 +
     'Wait until it is done, or let your assistant interrupt it. Then try again. Nothing was changed.';
-  CANNOT_LOOK = 'Windows does not say which programs are running, so an agent could be working right now.' + #13#10 + #13#10 +
-    'Restart the computer, then try again. Nothing was changed.';
-
-type
-  TLook = (Nobody, AgentWorks, CannotTell);
+  IN_USE = 'Something of Voice Broker is still running: an agent, a Voice Broker with other settings, or a connected assistant.' + #13#10 + #13#10 +
+    'Let agents finish, close Codex, Hermes and other assistants, then try again. The program was not changed.';
 
 var
-  WasRunning, SetAside, Finished: Boolean;
-#ifdef AgentLate
-  Looks: Integer;
-#endif
-
-function Inside(Path, Folder: String): Boolean;
-begin
-  Result := Pos(Lowercase(AddBackslash(Folder)), Lowercase(Path)) = 1;
-end;
+  WasRunning, Finished: Boolean;
+  KnownVersion: String;
+  ExitCode: Integer;
 
 function Part(Rest: String): String;
 begin
   Result := ExpandConstant('{app}\program') + Rest;
 end;
 
-{ Our own Python processes: the broker, its settings page, the connections of assistants, and agents' turns.
-  With Finish, all of them are ended. Whoever does that has made sure before that no agent works. }
-function LookAtPrograms(Finish: Boolean): TLook;
+function Command(Rest: String): String;
+begin
+  Result := '"' + Part('\python\pythonw.exe') + '" ' + START + Rest;
+end;
+
+{ -- what runs ------------------------------------------------------------------------------------
+  The proof that nothing of ours runs is the folder itself: Windows doesn't rename a folder while a program
+  in it runs or a file in it is open. What follows only makes the way there friendlier. }
+
+function EndsWith(Text, Ending: String): Boolean;
+begin
+  Result := (Length(Text) >= Length(Ending)) and (Copy(Text, Length(Text) - Length(Ending) + 1, Length(Ending)) = Ending);
+end;
+
+{ Looks at the programs that run with our Python. An assistant's connection and a settings page keep nothing that
+  could get lost. With Finish they are ended. Anything else is never touched, and named in the answer. }
+function Running(Finish: Boolean): String;
 var
   Locator, Service, Found, Item: Variant;
   Path, Line: String;
   I: Integer;
 begin
-  Result := Nobody;
+  Result := '';
   try
-#ifdef NoLook
+#ifdef Blind
     RaiseException('only for the trial');
-#endif
-#ifdef AgentLate
-    Looks := Looks + 1;                                    { only for the trial: an agent begins after the first look }
-    if Looks > 1 then begin
-      Result := AgentWorks;
-      Exit;
-    end;
 #endif
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\CIMV2');
     Found := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name="python.exe" OR Name="pythonw.exe"');
     for I := 0 to Found.Count - 1 do begin
       Item := Found.ItemIndex(I);
-      if VarIsNull(Item.ExecutablePath) then Continue;     { somebody else's }
+      if VarIsNull(Item.ExecutablePath) or VarIsNull(Item.CommandLine) then Continue;
       Path := Item.ExecutablePath;
-      if not Inside(Path, ExpandConstant('{app}')) then Continue;
-      if VarIsNull(Item.CommandLine) then begin
-        Result := CannotTell;
-        Continue;
-      end;
+      if (CompareText(Path, Part('\python\python.exe')) <> 0) and (CompareText(Path, Part('\python\pythonw.exe')) <> 0) then Continue;
       Line := Item.CommandLine;
-      if Pos('managed_sessions.py', Line) > 0 then begin
-        Result := AgentWorks;
-        Continue;                                          { never ended here, whatever was asked }
-      end;
-      if Finish then Item.Terminate(0);
+      Line := Trim(Line);
+      if (Pos(START, Line) > 0) and (EndsWith(Line, ' mcp') or EndsWith(Line, ' open') or EndsWith(Line, ' settings')) then begin
+        if Finish then Item.Terminate(0);
+      end else if Pos('managed_sessions.py', Line) > 0 then
+        Result := AGENT_WORKS
+      else if Result = '' then
+        Result := IN_USE;
     end;
   except
     Log('Could not look at the running programs: ' + GetExceptionMessage);
-    Result := CannotTell;
+  end;
+end;
+
+function RenameSoon(Before, After: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to 16 do begin
+    Result := RenameFile(Before, After);
+    if Result then Exit;
+    Sleep(500);
   end;
 end;
 
@@ -189,47 +206,49 @@ var
   Answer: Integer;
 begin
   Result := '';
-  case LookAtPrograms(False) of
-    AgentWorks: Result := AGENT_WORKS;
-    CannotTell: Result := CANNOT_LOOK;
-  end;
-  if Result <> '' then Exit;
-  Answer := 0;
-  if FileExists(Part('\python\python.exe')) then
-    if not Exec(Part('\python\python.exe'), '-I -m voice_broker.desktop quit', Part(''), SW_HIDE, ewWaitUntilTerminated, Answer) then
-      Answer := 0;
+  if not FileExists(Part('\python\python.exe')) then Exit;
+  if not Exec(Part('\python\python.exe'), START + 'quit', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Answer) then
+    Answer := -1;
   Log('quit answered ' + IntToStr(Answer));
-  WasRunning := Answer = STOPPED;
-  if Answer = WORKING then
+  WasRunning := (Answer = STOPPED) or (Answer = STOPPED_BUT_WORKING);
+#ifdef Blind
+  Answer := -1;
+#endif
+  if (Answer = WORKING) or (Answer = STOPPED_BUT_WORKING) then
     Result := AGENT_WORKS
   else if Answer = STUCK then
     Result := 'Voice Broker is running and did not stop.' + #13#10 + #13#10 +
-      'Open it, choose Stop Voice Broker, then try again. Nothing was changed.'
-  else begin
-    case LookAtPrograms(True) of
-      AgentWorks: Result := AGENT_WORKS;
-      CannotTell: Result := CANNOT_LOOK;
-    end;
-    Sleep(500);                                            { until Windows has let go of the files }
-  end;
+      'Open it, choose Stop Voice Broker, then try again. The program was not changed.';
+  if Result = '' then Result := Running(False);
+  if Result = '' then Running(True);
 end;
 
-procedure StartAgain;
+{ It ran before, and somebody may count on it from their phone. True if it answers again, or never ran. }
+function StartAgain: Boolean;
 var
-  Code: Integer;
+  Code, I: Integer;
 begin
-  { It ran before, and somebody may count on it from their phone. }
-  if WasRunning then
-    Exec(Part('\python\pythonw.exe'), '-I -m voice_broker.desktop serve', Part(''), SW_HIDE, ewNoWait, Code);
+  Result := not WasRunning;
+  if Result then Exit;
   WasRunning := False;
+  if not Exec(Part('\python\pythonw.exe'), START + '--after-setup serve', ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code) then Exit;
+  for I := 1 to 20 do begin
+    Sleep(1000);
+    Result := Exec(Part('\python\python.exe'), START + '--after-setup doctor', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+    if Result then Exit;
+  end;
+  Log('It did not start again');
 end;
+
+{ -- installing and updating ---------------------------------------------------------------------- }
 
 function IsEmpty(Folder: String): Boolean;
 var
   Found: TFindRec;
 begin
-  Result := True;
-  if FindFirst(AddBackslash(Folder) + '*', Found) then
+  { Every folder has "." and "..". If not even these are found, it can't be read. }
+  Result := FindFirst(AddBackslash(Folder) + '*', Found);
+  if Result then
     try
       repeat
         if (Found.Name <> '.') and (Found.Name <> '..') then Result := False;
@@ -240,98 +259,138 @@ begin
 end;
 
 { A folder with something in it is only used if Windows knows it as our own installation. }
-function IsOurs(Folder: String): Boolean;
+function FolderTrouble: String;
 var
-  Known: String;
+  Folder, Known: String;
+  Old, New: Int64;
 begin
-  Result := RegQueryStringValue(HKCU, UNINSTALL_KEY, 'InstallLocation', Known) and
-    (CompareText(RemoveBackslashUnlessRoot(Known), RemoveBackslashUnlessRoot(Folder)) = 0);
-end;
-
-{ Takes back what an update began: the old program is there again as it was.
-  "program.before" is always a whole program. It only has this name while an update is unfinished. }
-function PutBack: Boolean;
-begin
-  LookAtPrograms(True);
-  if DirExists(Part('')) and not DelTree(Part(''), True, True, True) then
-    Log('Could not remove the unfinished program');
-  Result := RenameFile(Part('.before'), Part(''));
-  if Result then
-    Log('The old version is back')
-  else
-    Log('Could not put the old version back');
+  Result := '';
+  Folder := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if RegQueryStringValue(HKCU, UNINSTALL_KEY, 'InstallLocation', Known) then
+    Known := RemoveBackslashUnlessRoot(Known);
+  if (Known <> '') and DirExists(Known) then begin
+    if CompareText(Known, Folder) <> 0 then
+      Result := 'Voice Broker is already installed in another folder:' + #13#10 + Known + #13#10 + #13#10 +
+        'Install it there, or remove it first under Windows'' settings, Apps, Installed apps. Nothing was changed.'
+    else if RegQueryStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion) and StrToVersion(KnownVersion, Old) and
+            StrToVersion('{#WindowsVersion}', New) and (ComparePackedVersion(Old, New) > 0) then
+      Result := 'A newer version is already installed: ' + KnownVersion + #13#10 + #13#10 +
+        'If you want the older one, remove the newer one first. Nothing was changed.';
+  end else if DirExists(Folder) and not IsEmpty(Folder) then
+    Result := 'There are already other files in this folder:' + #13#10 + Folder + #13#10 + #13#10 +
+      'Move them somewhere else or choose another folder, then try again. Nothing was changed.';
 end;
 
 { What this returns is shown, and nothing is installed. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := '';
-  if DirExists(ExpandConstant('{app}')) and not IsEmpty(ExpandConstant('{app}')) and not IsOurs(ExpandConstant('{app}')) then begin
-    Result := 'There are already other files in this folder:' + #13#10 + ExpandConstant('{app}') + #13#10 + #13#10 +
-      'Move them somewhere else or choose another folder, then try again. Nothing was changed.';
-    Exit;
+  Result := FolderTrouble;
+  if Result <> '' then Exit;
+  { Left over when the computer went off: between the two renames, or during copying or cleaning up. }
+  if not DirExists(Part('')) and DirExists(Part('.old')) then RenameFile(Part('.old'), Part(''));
+  Result := StopAll;
+  if (Result = '') and DirExists(Part('')) then begin
+    { There and back: the proof that nothing runs, before anything is copied. }
+    DelTree(Part('.old'), True, True, True);
+    if not RenameSoon(Part(''), Part('.old')) then
+      Result := IN_USE
+    else if not RenameSoon(Part('.old'), Part('')) then
+      Result := 'Windows did not give the folder of Voice Broker its name back.' + #13#10 + #13#10 +
+        'Rename the folder yourself from program.old to program:' + #13#10 + ExpandConstant('{app}');
   end;
-  { Without a program of ours there is nothing that could run. }
-  if DirExists(Part('')) or DirExists(Part('.before')) then Result := StopAll;
-  if Result = '' then begin
-    { Left over when the computer went off: the rest of an old version, or an update that never got to its end. }
-    if DirExists(Part('.old')) then DelTree(Part('.old'), True, True, True);
-    if DirExists(Part('.before')) then PutBack;
-    if DirExists(Part('')) then begin
-      SetAside := RenameFile(Part(''), Part('.before'));
-      if not SetAside then
-        Result := 'Another program is still using files of Voice Broker.' + #13#10 + #13#10 +
-          'Close Codex, Hermes and other assistants, then try again. Nothing was changed.';
-    end;
+  if Result = '' then
+    DelTree(Part('.new'), True, True, True)
+  else
+    StartAgain;
+end;
+
+{ Whether the program in its place can load all of its parts. }
+function Loads: Boolean;
+var
+  Code: Integer;
+begin
+#ifdef Broken
+  DeleteFile(Part('\python\Lib\site-packages\voice_broker\server.py'));
+#endif
+  Result := Exec(Part('\python\python.exe'), '-I -c "import voice_broker.server, voice_broker.dashboard, voice_broker.mcp_adapter"',
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+{ The new program takes the place of the old one. False if everything is as it was before. }
+function ChangeOver: Boolean;
+var
+  Old: Boolean;
+begin
+  Result := False;
+  Old := DirExists(Part(''));
+  if Old then begin
+    Running(True);                                         { an assistant may have connected again }
+    if not RenameSoon(Part(''), Part('.old')) then Exit;
   end;
-  if Result <> '' then StartAgain;
+  Result := RenameSoon(Part('.new'), Part('')) and Loads;
+  if Result or not Old then Exit;
+  if DirExists(Part('')) then RenameSoon(Part(''), Part('.new'));
+  if not RenameSoon(Part('.old'), Part('')) then
+    SuppressibleMsgBox('The old version could not be put back. Voice Broker does not work right now. Your settings and records were not touched.' + #13#10 + #13#10 +
+      'Restart the computer, then run this installer again.', mbError, MB_OK, IDOK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then begin
-    Finished := True;
-    { Its name goes first, in one step. A half deleted "program.before" could be taken for the way back. }
-    if SetAside and RenameFile(Part('.before'), Part('.old')) then DelTree(Part('.old'), True, True, True);
+  if CurStep <> ssPostInstall then Exit;
+  Finished := True;
+  if ChangeOver then begin
+    DelTree(Part('.old'), True, True, True);
+    if not StartAgain then
+      SuppressibleMsgBox('Voice Broker is updated, but it did not start again.' + #13#10 + #13#10 + 'Open it to see why.', mbInformation, MB_OK, IDOK);
+  end else begin
+    ExitCode := NOT_FINISHED;
+    DelTree(Part('.new'), True, True, True);
+    if KnownVersion <> '' then RegWriteStringValue(HKCU, UNINSTALL_KEY, 'DisplayVersion', KnownVersion);
     StartAgain;
+    SuppressibleMsgBox('The new version could not take its place, so the version from before is still there. Your settings are the same.' + #13#10 + #13#10 +
+      'Close Codex, Hermes and other assistants, then run this installer again.', mbError, MB_OK, IDOK);
   end;
 end;
 
-{ Always called at the end, also after an error or a cancel. }
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := ExitCode;
+end;
+
+{ Always called at the end, also after an error or a cancel. The old program was never away. }
 procedure DeinitializeSetup;
 begin
-  if SetAside and not Finished then begin
-    if PutBack then
-      StartAgain
-    else
-      SuppressibleMsgBox('The update did not finish, and the old version could not be put back. Voice Broker does not work right now.' + #13#10 + #13#10 +
-        'Your settings and records were not touched. Restart the computer, then run this installer again.', mbError, MB_OK, IDOK);
-  end;
+  if not Finished and WasRunning then StartAgain;
 end;
 
-{ Where an icon leads. Empty if there is none or it can't be read. }
-function IconTarget(File: String): String;
+{ -- icons ----------------------------------------------------------------------------------------- }
+
+{ Whether an icon starts Voice Broker's page and nothing else, from this installation or the one from the source code. }
+function IconIs(File, Python: String): Boolean;
 var
   Shell, Link: Variant;
+  Target, Arguments: String;
 begin
-  Result := '';
+  Result := False;
   if FileExists(File) then
     try
       Shell := CreateOleObject('WScript.Shell');
       Link := Shell.CreateShortcut(File);
-      Result := Link.TargetPath;
+      Target := Link.TargetPath;
+      Arguments := Link.Arguments;
+      Result := (CompareText(Target, Python) = 0) and (Arguments = START + 'open');
     except
       Log('Could not read the icon: ' + GetExceptionMessage);
     end;
 end;
 
-{ Nothing of that name yet, or an icon of the installation from the source code. Never somebody else's. }
 function MayPutIcon(Folder: String): Boolean;
 var
   File: String;
 begin
   File := ExpandConstant(Folder) + '\{#Name}.lnk';
-  Result := not FileExists(File) or Inside(IconTarget(File), ExpandConstant('{localappdata}\VoiceBrokerRuntime'));
+  Result := not FileExists(File) or IconIs(File, ExpandConstant('{localappdata}\VoiceBrokerRuntime\Scripts\pythonw.exe'));
 end;
 
 procedure RemoveIcon(Folder: String);
@@ -339,37 +398,52 @@ var
   File: String;
 begin
   File := ExpandConstant(Folder) + '\{#Name}.lnk';
-  if Inside(IconTarget(File), ExpandConstant('{app}')) then DeleteFile(File);
+  if IconIs(File, Part('\python\pythonw.exe')) then DeleteFile(File);
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 var
-  Icons, Existing: String;
+  Icons, Existing, Starts: String;
 begin
   Icons := 'Start menu';
   if WizardIsTaskSelected('desktopicon') then Icons := 'Start menu and desktop';
   Existing := '';
-  if FileExists(Part('\python\python.exe')) then
+  Starts := 'No. You can switch that on later, in Voice Broker.';
+  if FileExists(Part('\python\python.exe')) then begin
+    Starts := 'As before. You can change that in Voice Broker.';
     Existing := 'There is already a version here' + NewLine + Space +
       'It is replaced. Your settings and records stay.' + NewLine + Space +
       'If it runs, it stops now and starts again afterwards. Open windows close.' + NewLine + Space +
       'Restart Codex, Hermes and other assistants that use it.' + NewLine + NewLine;
+  end;
   Result := Existing + 'What' + NewLine + Space + '{#Name} {#Version}, a preview, with its own Python {#Python}' + NewLine + NewLine +
     'Where' + NewLine + Space + ExpandConstant('{app}') + NewLine + Space + 'About 75 MB, only for your user' + NewLine + NewLine +
     'Icons' + NewLine + Space + Icons + NewLine + NewLine +
-    'Starts by itself' + NewLine + Space + 'No. You can switch that on later, in Voice Broker.' + NewLine + NewLine +
+    'Starts by itself' + NewLine + Space + Starts + NewLine + NewLine +
     'Goes online' + NewLine + Space + 'Not now. Later it contacts the ntfy server you enter.' + NewLine + NewLine +
     'Removing it' + NewLine + Space + 'Windows'' settings, Apps, Installed apps';
+end;
+
+{ The summary fits, so it needs no bars. Only the longer one before an update may need one, with a large font. }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID <> wpReady then Exit;
+  WizardForm.ReadyMemo.WordWrap := True;
+  if FileExists(Part('\python\python.exe')) then
+    WizardForm.ReadyMemo.ScrollBars := ssVertical
+  else
+    WizardForm.ReadyMemo.ScrollBars := ssNone;
 end;
 
 function InitializeUninstall: Boolean;
 var
   Trouble: String;
 begin
-  Trouble := '';
-  case LookAtPrograms(False) of
-    AgentWorks: Trouble := AGENT_WORKS;
-    CannotTell: Trouble := CANNOT_LOOK;
+  if CheckForMutexes(MUTEX) then
+    Trouble := 'Voice Broker is being installed or removed right now.' + #13#10 + #13#10 + 'Wait until that is done, then try again. Nothing was changed.'
+  else begin
+    CreateMutex(MUTEX);
+    Trouble := Running(False);
   end;
   Result := Trouble = '';
   if not Result then SuppressibleMsgBox(Trouble, mbError, MB_OK, IDOK);
@@ -381,7 +455,12 @@ var
   Code: Integer;
 begin
   if CurUninstallStep = usUninstall then begin
-    Trouble := StopAll;                                    { once more: an agent may have begun since the question }
+    Trouble := StopAll;
+    if (Trouble = '') and DirExists(Part('')) then begin
+      DelTree(Part('.old'), True, True, True);
+      { From here on nothing of it can run any more, or the folder would not have given up its name. }
+      if not RenameSoon(Part(''), Part('.old')) then Trouble := IN_USE;
+    end;
     if Trouble <> '' then begin
       StartAgain;
       SuppressibleMsgBox(Trouble, mbError, MB_OK, IDOK);
@@ -389,12 +468,10 @@ begin
     end;
     { Only our own start entry, which the settings page writes, and our own icons. }
     if RegQueryStringValue(HKCU, RUN_KEY, 'VoiceBroker', Entry) and
-       (Pos(Lowercase('"' + ExpandConstant('{app}\')), Lowercase(Entry)) = 1) then
+       ((CompareText(Entry, Command('serve')) = 0) or ((Pos(Lowercase(Command('--profile ')), Lowercase(Entry)) = 1) and EndsWith(Entry, ' serve'))) then
       RegDeleteValue(HKCU, RUN_KEY, 'VoiceBroker');
     RemoveIcon('{userprograms}');
     RemoveIcon('{userdesktop}');
-    DelTree(Part('.before'), True, True, True);
-    DelTree(Part('.old'), True, True, True);
   end;
   if CurUninstallStep = usDone then begin
     Settings := ExpandConstant('{localappdata}\VoiceBroker');

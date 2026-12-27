@@ -45,6 +45,8 @@ def windows_version(text):
     *numbers, stage, count = found.groups()
     if stage and not 1 <= int(count) <= 30:
         raise ValueError(f"Only 1 to 30 fit between two stages, not {text}")
+    if max(map(int, numbers)) > 65535:
+        raise ValueError(f"Windows has no version number that large: {text}")
     return ".".join([*numbers, str(STAGES[stage] + int(count) if stage else FINAL)])
 
 
@@ -111,8 +113,8 @@ def main():
         compile_installer(folder)
     if args.trial:
         compile_installer(folder, "/DTrial=halfway", "/DFailHalfway")     # stops after the files were copied
-        compile_installer(folder, "/DTrial=blind", "/DNoLook")            # can't see which programs run
-        compile_installer(folder, "/DTrial=late", "/DAgentLate")          # sees an agent only at the second look
+        compile_installer(folder, "/DTrial=blind", "/DBlind")             # sees nothing that runs, whatever it asks
+        compile_installer(folder, "/DTrial=broken", "/DBroken")           # brings a program that can't load
 
 
 if __name__ == "__main__":

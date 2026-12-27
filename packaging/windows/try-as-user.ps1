@@ -26,7 +26,7 @@ function Install([string]$File = $Setup, [string[]]$More = @()) {
 }
 function Remove {
     $p = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
-    Wait-Only $p | Out-Null
+    return Wait-Only $p
 }
 function Running { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$app\*" }) }
 function Wait-For([scriptblock]$Test, [int]$Seconds = 40) {
@@ -44,6 +44,8 @@ $me = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIden
 Assert (!$me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'this is an ordinary user'
 New-Item -ItemType Directory -Path $old | Out-Null
 Set-Content (Join-Path $old 'mine.txt') 'from the source code'
+New-Item -ItemType Directory -Force (Join-Path $old 'Scripts'), (Join-Path $old 'Lib\site-packages\voice_broker') | Out-Null
+Set-Content (Join-Path $old 'Scripts\pythonw.exe') 'made up'
 
 # A folder with somebody's files in it, given by hand.
 $foreign = Join-Path $env:TEMP 'mine'
@@ -54,27 +56,23 @@ foreach ($name in 'python', 'program') {
 Assert ((Install -More "/DIR=`"$foreign`"") -ne 0) 'refuses a folder that holds other files'
 Assert (@(Get-ChildItem $foreign -Recurse -File).Count -eq 2) 'and leaves those files alone'
 
-# When Windows does not say which programs run, an agent could be working.
+# The installer that sees nothing and believes nobody. Windows has to stop it: a folder doesn't change its name
+# while a program in it runs. Whoever runs there may be an agent.
 $blind = Join-Path $Trials 'trial-blind.exe'
-Assert ((Install $blind) -eq 0) 'a first installation needs no look at running programs'
-Assert ((Install $blind) -ne 0) 'an update that cannot look refuses'
-Remove
-Start-Sleep 5
-Assert (Test-Path $python) 'and so does removing'
-Assert ((Install) -eq 0) 'the real installer goes over it'
-Remove
-Assert (Wait-For { !(Test-Path $app) }) 'and can be removed'
-
-# An agent that begins after the first look, and before anything is removed.
-Assert ((Install (Join-Path $Trials 'trial-late.exe')) -eq 0) 'installs once more'
-Remove
-Start-Sleep 5
 $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1'
+Assert ((Install $blind) -eq 0) 'a first installation works'
+$somebody = Start-Process $python -ArgumentList '-I', '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
+Start-Sleep 2
+Assert ((Install $blind) -ne 0) 'an update that notices nothing is still refused while something runs'
+$code = Remove
+Assert ($code -ne 0 -and !$somebody.HasExited) "and so is removing, with exit code $code"
 & $python -I -c "import voice_broker.server, mcp, webauthn"
-Assert ($LASTEXITCODE -eq 0 -and (Test-Path $icon) -and (Test-Path $uninstall)) 'removing stops when an agent begins late, and everything is still there'
-Assert ((Install) -eq 0) 'the real installer goes over it again'
-Remove
-Assert (Wait-For { !(Test-Path $app) }) 'and can be removed again'
+Assert ($LASTEXITCODE -eq 0 -and (Test-Path $icon) -and (Test-Path $uninstall)) 'and everything is still there'
+Stop-Process -Id $somebody.Id
+Start-Sleep 1
+Assert ((Install) -eq 0) 'the real installer goes over it'
+Assert ((Remove) -eq 0) 'removing says that it worked'
+Assert (Wait-For { !(Test-Path $app) }) 'and nothing of the program is left'
 
 Assert ((Install) -eq 0) 'installs without showing anything'
 Assert ((Test-Path $python) -and (Test-Path $icon)) 'the program and its icon in the Start menu are there'
@@ -85,6 +83,11 @@ Assert ($listed.DisplayName -eq 'Voice Broker' -and $listed.DisplayVersion -matc
 
 & $python -I -c "import voice_broker.server, voice_broker.dashboard, voice_broker.mcp_adapter, win32api, webauthn, segno, ssl, sqlite3"
 Assert ($LASTEXITCODE -eq 0) 'every part loads with the Python it brings'
+Push-Location $env:TEMP
+& $python -I -c "import sys, _ssl, _sqlite3, win32api, pywintypes, pydantic_core, cbor2, voice_broker as v; bad=[m for m,x in list(sys.modules.items()) if getattr(x,'__file__',None) and not x.__file__.lower().startswith(sys.prefix.lower())]; print(bad); sys.exit(bool(bad))"
+$inside = $LASTEXITCODE
+Pop-Location
+Assert ($inside -eq 0) 'and none of them comes from anywhere else'
 & $python -I -c "import sys; from voice_broker import dashboard as d; sys.exit(not (d.installed() and d.older()))"
 Assert ($LASTEXITCODE -eq 0) 'it knows that it was installed, and sees the older installation'
 & $python -I -m voice_broker.desktop init
@@ -116,21 +119,52 @@ Start-Sleep 1
 # An update that breaks off halfway must leave the old program as it was.
 $before_one = Join-Path $app 'program\before.txt'
 Set-Content $before_one 'the version from before'
-New-Item -ItemType Directory (Join-Path $app 'program.old') | Out-Null
-Set-Content (Join-Path $app 'program.old\half.txt') 'the rest of an even older one'
 Assert ((Install (Join-Path $Trials 'trial-halfway.exe')) -ne 0) 'an update that breaks off says so'
-Assert ((Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.before')) -and !(Test-Path (Join-Path $app 'program.old'))) 'the old program is back in its place'
+function Test-Untouched { (Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.new')) -and !(Test-Path (Join-Path $app 'program.old')) }
+Assert (Test-Untouched) 'the old program was never away'
 Assert (Wait-For { Test-Broker }) 'and it runs again'
 Assert (Test-Path $icon) 'with its icon'
+
+# A new version that can't even load must not stay.
+Assert ((Install (Join-Path $Trials 'trial-broken.exe')) -ne 0) 'an update with a damaged program says so'
+Assert (Test-Untouched) 'and the old program is back in its place'
+Assert (Wait-For { Test-Broker }) 'and runs again'
+
+# The computer goes off while the files are being copied.
+$p = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+Assert (Wait-For { Test-Path (Join-Path $app 'program.new\python') } 60) 'an update is copying'
+Get-Process | Where-Object { $_.Name -like 'VoiceBroker-*' } | Stop-Process -Force
+Start-Sleep 2
+Assert (Test-Path $before_one) 'cut off in the middle, the old program is still in its place'
+Start-Process $pythonw -ArgumentList '-I -m voice_broker.desktop serve'
+Assert (Wait-For { Test-Broker }) 'and starts'
+
+# A second Voice Broker with settings of its own.
+$second = Join-Path $env:TEMP 'second'
+& $python -I -m voice_broker.desktop --profile $second init
+Start-Process $pythonw -ArgumentList "-I -m voice_broker.desktop --profile `"$second`" serve"
+Assert (Wait-For { & $python -I -m voice_broker.desktop --profile $second doctor 2>$null | Out-Null; $LASTEXITCODE -eq 0 }) 'a second one with other settings runs'
+Assert ((Install) -ne 0) 'an update refuses while it does'
+Assert ((Test-Path $before_one) -and (Wait-For { Test-Broker })) 'and the first one still answers'
+& $python -I -m voice_broker.desktop --profile $second stop
+Assert (Wait-For { @(Running | Where-Object { $_.CommandLine -like '*second*' }).Count -eq 0 }) 'the second one has ended'
+
+# When the program can't say how it is, its broker is not simply ended.
+$twin = Join-Path $settings 'twin.json'
+New-Item -ItemType HardLink -Path $twin -Target (Join-Path $settings 'desktop.json') | Out-Null
+Assert ((Install) -ne 0) 'an update refuses when the settings folder makes the question impossible'
+Remove-Item $twin
+Assert (Wait-For { Test-Broker }) 'and the broker still runs'
+
 $assistant = [Diagnostics.Process]::Start($info)
 Start-Sleep 2
 
 Assert ((Install -More '/TASKS=desktopicon') -eq 0) 'an update over the running version works'
-Assert (!(Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.before'))) 'nothing of the old program is left'
+Assert (!(Test-Path $before_one) -and !(Test-Path (Join-Path $app 'program.old')) -and !(Test-Path (Join-Path $app 'program.new'))) 'nothing of the old program is left'
 Assert (Wait-For { Test-Broker }) 'the broker runs again afterwards'
 Assert ($assistant.WaitForExit(5000)) 'the old connection of the assistant is closed'
 Assert ((Get-FileHash (Join-Path $settings 'desktop.json')).Hash -eq $before) 'the settings are the same'
-Assert ([bool](Entry)) 'start with Windows stays on'
+Assert ((Entry) -eq "`"$pythonw`" -I -m voice_broker.desktop serve") 'start with Windows stays exactly as it was'
 
 # Somebody puts an icon of their own in the place of ours.
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Voice Broker.lnk'
@@ -138,7 +172,7 @@ Assert (Test-Path $desktop) 'the icon on the desktop is there when chosen'
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
 $link.TargetPath = "$env:SystemRoot\System32\notepad.exe"; $link.Arguments = ''; $link.Save()
 
-Remove
+Assert ((Remove) -eq 0) 'removing works while everything of ours runs'
 Assert (Wait-For { !(Test-Path $app) }) 'removing takes the whole program folder away'
 Assert (!(Test-Path $icon) -and !(Entry) -and !(Running)) 'and the icon, the start entry and everything that ran'
 Assert ((Get-FileHash (Join-Path $settings 'desktop.json')).Hash -eq $before) 'the settings stay'

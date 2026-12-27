@@ -24,7 +24,8 @@ from voice_broker.store import Store
 EMPTY_PROFILE = '{"format":1}\n'
 STOP_SECONDS = 10
 # What `quit` says to the installer, which can only read a number.
-WAS_OFF, STOPPED, WORKING, STUCK = 0, 10, 11, 12
+WAS_OFF, STOPPED, WORKING, STUCK, STOPPED_BUT_WORKING = 0, 10, 11, 12, 13
+SETUP_MUTEX, SYNCHRONIZE = "VoiceBrokerSetup-71B5396C", 0x100000
 LOG = "broker.log"          # what the running broker says; written anew at every start
 LOG_BEGINS = "Started "
 MAX_FOLDER = 400
@@ -293,10 +294,27 @@ def leave(root):
             pause.unlink(missing_ok=True)
         found = STOPPED
         if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
-            return WORKING
-    for link in root.glob("open-*.html"):            # the way into a settings page that ends as well
-        link.unlink(missing_ok=True)
+            return STOPPED_BUT_WORKING
+    for link in root.iterdir():                      # the way into a settings page that ends as well
+        if re.fullmatch(r"open-[0-9a-f]{12}\.html", link.name):
+            link.unlink(missing_ok=True)
     return found
+
+
+def in_setup():
+    """Whether Windows' installer or remover is at work. It must not find a program that has just begun."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenMutexW.restype = wintypes.HANDLE
+    kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenMutexW(SYNCHRONIZE, False, SETUP_MUTEX)
+    if handle:
+        kernel.CloseHandle(handle)
+    return bool(handle)
 
 
 def run(args):
@@ -377,6 +395,7 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=location())
+    parser.add_argument("--after-setup", action="store_true", help=argparse.SUPPRESS)      # the installer's own calls
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("open", "init", "serve", "mcp", "clients", "doctor", "stop", "enable", "quit", "enrol", "devices"):
         sub.add_parser(name)
@@ -388,8 +407,16 @@ def main(argv=None):
     setup.add_argument("--agent", action="append", choices=("codex", "hermes"), required=True)
     for name in ("approval", "ntfy", "topic"):
         setup.add_argument("--" + name, required=True)
+    args = parser.parse_args(argv)
+    if args.command != "quit" and not args.after_setup and in_setup():
+        text = "Voice Broker is being installed, updated or removed right now. Try again when that is done."
+        if args.command == "open":
+            tell(text)
+        else:
+            print(text, file=sys.stderr)
+        return 1
     try:
-        return run(parser.parse_args(argv))
+        return run(args)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, RuntimeError) as exc:
