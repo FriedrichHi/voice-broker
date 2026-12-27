@@ -1,22 +1,15 @@
 """Errors that help: what happened, what stayed as it was, and what to do now."""
-from pathlib import Path
 
 
 UNCHANGED = "Nothing was changed."
 
 
-def ours(exc):
-    """Whether this program raised it itself, in words meant for people. Those of a library may hold anything."""
-    if isinstance(exc, Problem):
-        return True
-    where = exc.__traceback__
-    while where and where.tb_next:
-        where = where.tb_next
-    return (type(exc) in (ValueError, RuntimeError) and bool(str(exc)) and where is not None
-            and Path(where.tb_frame.f_code.co_filename).resolve().is_relative_to(Path(__file__).resolve().parent))
+class Said(ValueError):
+    """One sentence of our own, without anything that was typed in or read. Only what is raised as this, or as a
+    Problem, is ever shown or logged in its own words. Of every other error only the kind is: it may hold anything."""
 
 
-class Problem(ValueError):
+class Problem(Said):
     """`kept` has no default: whoever writes an error has to know what it leaves behind. `field` names the form field it belongs to and `action` a button that helps. `detail` is for a
     report, so it never holds an address, a topic, a token or a path."""
 

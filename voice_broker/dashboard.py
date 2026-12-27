@@ -24,7 +24,7 @@ import segno
 from voice_broker import autostart, desktop, desktop_ipc as ipc, desktop_policy as policy, workflow
 from voice_broker.desktop import LOG, LOG_BEGINS
 from voice_broker.notify import _NoRedirect
-from voice_broker.problems import Problem, UNCHANGED, ours
+from voice_broker.problems import Problem, Said, UNCHANGED
 from voice_broker.server import BoundedHTTPServer
 
 UI = Path(__file__).parent / "ui"
@@ -70,10 +70,11 @@ def status(root):
     # No answer in time is not the same as not running: then its sign of life was there a moment ago.
     busy = snap.get("outcome") == "unknown" or bool(snap.get("busy"))
     off = ipc.Off(root)
+    stop = off.mark()
     # Asked to stop is not stopped: only then the lock is looked at, so that a start is never in the way of this.
     stopping = off.exists() and not ipc.let_go(root, 0)
     return dict(verified=bool(verified), busy=busy, online=busy or "windows" in snap, windows=snap.get("windows", []), since=snap.get("since"),
-                stopped=off.stop.exists() and not stopping, stopping=stopping,
+                stopped=bool(stop) and not stopping, stopping=stopping, stop=stop,
                 sessions=policy.sessions.overview(root / "managed"),
                 keys=read_rows(root / "passkeys.db",
                                "SELECT substr(id,1,8) AS prefix,created FROM passkeys ORDER BY created"),
@@ -235,16 +236,18 @@ def last_words(root):
     return next((line for line in reversed(lines) if line and not line.startswith(LOG_BEGINS)), "")
 
 
-def start(root, resume=False):
-    """Start the broker because the owner said so, or, with `resume`, after a pause of our own. A pause never
-    ends a Stop, and a Stop that comes while it starts counts as well."""
-    stop = ipc.Off(root).stop
+def start(root, seen="", resume=False):
+    """Start the broker because the owner said so, or, with `resume`, after a pause of our own. `seen` is the
+    mark of the Stop the owner had in front of them. Only that one ends. A later one counts, also while it starts."""
+    off = ipc.Off(root)
+    stop = off.stop
     with ipc.owner(root), desktop.logged(root):
         policy.load(root)
-        if not resume:
-            stop.unlink(missing_ok=True)
-        if stop.exists():
+        if resume and stop.exists():
             return
+        if not resume and not off.lift(seen):
+            raise Problem("Voice Broker was stopped in the meantime, so it wasn't started.",
+                          "If you want it to run, refresh, then start it again.", kept="It stays off.", action="refresh")
         proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-m", "voice_broker.desktop",
                                  "--profile", str(root), "serve"], cwd=Path.home(),
                                 env=policy.sessions.desktop_environment(), stdin=subprocess.DEVNULL,
@@ -273,14 +276,15 @@ def stop(root):
 
 @contextmanager
 def paused(root):
-    """No broker runs inside, and an owner's Stop is left alone. Starting again is the caller's part."""
+    """No broker runs inside, and an owner's Stop is left alone. Starting again is the caller's part.
+    If the broker needs too long, the pause stays, so that the page goes on saying "Stopping". The next start clears it."""
     pause = ipc.Off(root).pause
     pause.touch()
+    if not ipc.let_go(root, STOP_SECONDS):
+        raise Problem("Voice Broker is still finishing something, so the settings can't be changed right now.",
+                      "It stops when that is done. Wait a moment, then refresh, start it and save again.",
+                      kept="Nothing was saved.", action="refresh")
     try:
-        if not ipc.let_go(root, STOP_SECONDS):
-            raise Problem("Voice Broker is still finishing something, so the settings can't be changed right now.",
-                          "Wait a moment, then refresh. If it is off by then, start it and save again.",
-                          kept="Nothing was saved.", action="refresh")
         yield
     finally:
         pause.unlink(missing_ok=True)
@@ -308,7 +312,7 @@ def reveal(root, name):
     """Show one of our own places in the file manager. The page can only name it, never give a path."""
     path = next((Path(p["path"]) for p in places(root) if p["id"] == name), None)
     if path is None:
-        raise ValueError("Unknown place")
+        raise Said("Unknown place")
     folder = path if path.is_dir() else path.parent
     try:
         if os.name == "nt":
@@ -381,7 +385,7 @@ class Panel:
         elif part == "server":
             check_private(topic_address(body))
         else:
-            raise ValueError("Unknown check")
+            raise Said("Unknown check")
         return {}
 
     def awaiting(self):
@@ -463,7 +467,8 @@ class Panel:
             autostart.switch(body["on"] is True, root)
             return dict(autostart=autostart.state(root))
         elif op == "start":
-            start(root)
+            seen = body.get("seen", "")
+            start(root, seen if isinstance(seen, str) else "")
         elif op == "stop":
             stop(root)
         elif op == "enrol":
@@ -481,7 +486,7 @@ class Panel:
                               "Look at the recent requests first, so that nothing is asked twice.",
                               kept="No session was started or changed.", action="refresh", detail=str(receipt.get("state") or receipt.get("outcome"))[:40])
         else:
-            raise ValueError("Unknown settings operation.")
+            raise Said("Unknown settings operation.")
         return self.view()
 
     def wanted(self, body):
@@ -555,7 +560,7 @@ def explained(exc):
     if isinstance(exc, ipc.Running):
         return Problem("Voice Broker is running, so this can't be changed right now.", "Stop it first, then try again.",
                        action="refresh", kept=UNCHANGED)
-    if ours(exc):
+    if isinstance(exc, Said):
         return Problem(str(exc), "", kept="")
     return Problem("Something unexpected went wrong.", "Try again. If it happens again, copy the details and report it.",
                    kept="", action="again", detail=type(exc).__name__)

@@ -863,7 +863,7 @@ dialog form {
     padding-inline: 12px;
     font-size: 0.8125rem;
   }
-  .wide {
+  #mode .wide {
     display: none;
   }
   /* one line: the step you are at by name, the others as bars */
