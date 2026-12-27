@@ -107,7 +107,12 @@ Name: "{userdesktop}\{#Name}"; Filename: "{app}\program\python\pythonw.exe"; Par
 [Run]
 Filename: "{app}\program\python\pythonw.exe"; Parameters: "-I -m voice_broker.desktop --after-setup open"; WorkingDir: "{app}"; Description: "Open Voice Broker now"; Flags: postinstall nowait skipifsilent
 
+[InstallDelete]
+; What Inno Setup leaves when it is cut off while it copies itself.
+Type: files; Name: "{app}\is-*.tmp"
+
 [UninstallDelete]
+Type: files; Name: "{app}\is-*.tmp"
 ; The installer's own list names the folder that everything was copied to at first.
 Type: filesandordirs; Name: "{app}\program"
 Type: filesandordirs; Name: "{app}\program.new"
