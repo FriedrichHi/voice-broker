@@ -4,7 +4,7 @@ import os
 import re
 import secrets
 
-from voice_broker.problems import Problem, UNCHANGED
+from voice_broker.problems import Problem, Said, UNCHANGED
 
 FORMAT = "voice-broker/workflow/v1"
 # First item is the default. No user-authored strings, paths or executable settings.
@@ -81,7 +81,7 @@ def validate(values, schema=FIELDS):
 
 def unique(pairs):
     if len(pairs) != len(dict(pairs)):
-        raise ValueError("Duplicate JSON fields are not allowed")
+        raise Said("Duplicate JSON fields are not allowed")
     return dict(pairs)
 
 

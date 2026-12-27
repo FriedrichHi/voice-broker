@@ -3,11 +3,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import json
+import os
 from pathlib import Path
 import sqlite3
 import time
 import uuid
 
+from voice_broker.problems import Said
 from voice_broker.server import MAX_LINE_BYTES, dispatch
 
 MAX_WAITING = 32
@@ -18,7 +20,7 @@ CLIENT_TIMEOUT = 13
 MAX_AGE = 3  # never start a request left in the queue by an absent broker
 
 
-class Running(RuntimeError):
+class Running(Said, RuntimeError):
     """A broker of this profile holds the lock."""
 
 
@@ -55,6 +57,26 @@ class Off:
 
     def exists(self):
         return self.stop.exists() or self.pause.exists()
+
+    def mark(self):
+        """Which Stop this is: stopping again gives another mark. Empty if there is none."""
+        try:
+            return str(self.stop.stat().st_mtime_ns)
+        except FileNotFoundError:
+            return ""
+
+    def lift(self, seen):
+        """End the Stop with this mark, and only that one. False if there is another. Needs the lock."""
+        if self.mark() != seen:
+            return False
+        if seen:
+            taken = self.stop.with_name("STOP.lifted")
+            os.replace(self.stop, taken)            # one step, so a Stop that comes now makes a file of its own
+            if str(taken.stat().st_mtime_ns) != seen:
+                os.replace(taken, self.stop)
+                return False
+            taken.unlink()
+        return True
 
 
 def connect(root):

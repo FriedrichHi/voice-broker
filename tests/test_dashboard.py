@@ -411,11 +411,9 @@ def brokers(panel, monkeypatch):
     """Starting one from the page starts a pretend one."""
     made = []
 
-    def start(root, resume=False):
+    def start(root, seen="", resume=False):
         with desktop_ipc.owner(root):
-            if not resume:
-                (root / "STOP").unlink(missing_ok=True)
-            if (root / "STOP").exists():
+            if (root / "STOP").exists() and (resume or not desktop_ipc.Off(root).lift(seen)):
                 return
         made.append(Broker(root))
     monkeypatch.setattr(dashboard, "start", start)
@@ -506,8 +504,8 @@ def test_a_stop_during_a_restart_counts(panel, brokers, monkeypatch, moment):
         if moment == "while writing":
             owner_stops()
 
-    def starting(root, resume=False):
-        start(root, resume)
+    def starting(root, **how):
+        start(root, **how)
         if moment == "while it starts":
             owner_stops()
             brokers[-1].thread.join(5)
@@ -535,8 +533,44 @@ def test_the_real_start_leaves_a_stop_alone(panel, monkeypatch):
     (panel.root / "STOP").touch()
     dashboard.start(panel.root, resume=True)
     assert not begun and (panel.root / "STOP").exists()
-    dashboard.start(panel.root)                         # the owner's own start ends the old Stop, not the new one
-    assert len(begun) == 1 and (panel.root / "STOP").exists()
+    now = panel.act(dict(op="start", seen=dashboard.status(panel.root)["stop"]))     # ends the old Stop, not the new one
+    assert len(begun) == 1 and now["stopped"] and not now["online"] and not (panel.root / "STOP.lifted").exists()
+
+
+@pytest.mark.parametrize("moment", ["before", "while the settings are read", "while it is lifted"])
+def test_starting_ends_only_the_stop_that_was_seen(panel, monkeypatch, moment):
+    monkeypatch.setattr(dashboard.subprocess, "Popen", lambda *a, **k: pytest.fail("started"))
+    stop, load, replace = panel.root / "STOP", dashboard.policy.load, os.replace
+    later = [time.time_ns() + 10 ** 9]
+
+    def stopped_again():
+        stop.touch()
+        os.utime(stop, ns=(later[0], later[0]))
+        later[0] += 10 ** 9
+
+    def loading(root):
+        if moment == "while the settings are read":
+            stopped_again()
+        return load(root)
+
+    def replacing(old, new):
+        if moment == "while it is lifted" and Path(old) == stop:
+            stopped_again()
+        replace(old, new)
+    monkeypatch.setattr(dashboard.policy, "load", loading)
+    monkeypatch.setattr(desktop_ipc.os, "replace", replacing)
+    for first in (False, True) if moment != "while it is lifted" else (True,):
+        stop.unlink(missing_ok=True)
+        if first:
+            stop.touch()
+        seen = dashboard.status(panel.root)["stop"]
+        assert bool(seen) is first
+        if moment == "before":
+            stopped_again()
+        found = error_of(panel, op="start", seen=seen)
+        assert found["kept"] == "It stays off." and found["action"] == "refresh"
+        assert dashboard.status(panel.root)["stopped"] and dashboard.status(panel.root)["stop"] != seen
+    assert error_of(panel, op="start")["kept"] == "It stays off."       # a page that says nothing has seen nothing
 
 
 def test_a_pause_that_takes_too_long_starts_and_saves_nothing(panel, brokers, monkeypatch):
@@ -546,7 +580,13 @@ def test_a_pause_that_takes_too_long_starts_and_saves_nothing(panel, brokers, mo
     with pytest.raises(dashboard.Problem) as caught:
         save(panel, window=10)
     assert caught.value.kept == "Nothing was saved." and "not running" not in str(caught.value.page())
-    assert workflow.load(panel.root) == before and len(brokers) == 1 and not (panel.root / "PAUSE").exists()
+    assert workflow.load(panel.root) == before and len(brokers) == 1
+    now = dashboard.status(panel.root)                  # it still works on something, so it isn't simply off
+    assert now["stopping"] and not now["stopped"]
+    brokers[0].release.set()
+    brokers[0].thread.join(5)
+    now = dashboard.status(panel.root)
+    assert not now["stopping"] and not now["stopped"] and not now["online"]
 
 
 def test_a_real_broker_ends_for_a_pause_and_clears_an_old_one(panel):
@@ -581,6 +621,18 @@ def test_the_log_holds_no_traceback_and_nothing_a_library_says(panel, monkeypatc
     assert dashboard.explained(ValueError("a path like /home/you/private")).detail == "ValueError"
 
 
+def test_what_python_says_inside_our_own_code_is_not_ours():
+    """The error comes from a line of the program, but its words hold what was read."""
+    from voice_broker.workers import managed_sessions
+    with pytest.raises(ValueError) as caught:
+        managed_sessions.members("turn", "https://phone.example.org/secret|a|b")
+    assert "phone.example" in str(caught.value)
+    assert desktop.words(caught.value) == "ValueError" and "phone.example" not in str(dashboard.explained(caught.value).page())
+    for name in ("desktop", "desktop_ipc", "desktop_policy", "workflow", "dashboard", "autostart"):
+        source = (Path(dashboard.__file__).parent / f"{name}.py").read_text(encoding="utf-8")
+        assert 'raise ValueError("' not in source and "raise RuntimeError(" not in source, name     # Said or Problem, or no words
+
+
 def test_a_broker_that_is_being_stopped_is_not_restarted_by_saving(panel):
     broker = Broker(panel.root, obeys=False)
     (panel.root / "STOP").touch()
@@ -594,7 +646,7 @@ def test_a_broker_that_is_being_stopped_is_not_restarted_by_saving(panel):
 
 
 def test_saved_but_not_started_says_both(panel, brokers, monkeypatch):
-    def fails(root, resume=False):
+    def fails(root, **how):
         raise dashboard.Problem("Voice Broker stopped right after starting.", "Port taken.", kept="Your settings are unchanged.")
     monkeypatch.setattr(dashboard, "start", fails)
     found = save(panel, window=10)

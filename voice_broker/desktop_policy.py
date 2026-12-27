@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from voice_broker import config, workflow
-from voice_broker.problems import Problem, UNCHANGED
+from voice_broker.problems import Problem, Said, UNCHANGED
 from voice_broker.runner import Result
 from voice_broker.workers import managed_sessions as sessions
 
@@ -99,7 +99,7 @@ def actions(agents, workspace):
     covered = []
     for agent in sorted(agents):
         if agent not in ("codex", "hermes"):
-            raise ValueError("Unknown desktop agent")
+            raise Said("Unknown desktop agent")
 
         def add(name, tier, cmd, args=(), params=None, resolve=None):
             key = "worker." + name.format(agent)
@@ -135,7 +135,7 @@ def load(root, prefs=None):
     settings = json.loads(raw)
     prefs = prefs or workflow.load(root)
     if settings.get("format") != 1:
-        raise ValueError("Unrecognized desktop profile")
+        raise Said("Unrecognized desktop profile")
     token = root / "ntfy-token"
     phone = settings.get("phone")
     agents, workspace = set(), ""
@@ -143,13 +143,13 @@ def load(root, prefs=None):
         url, ntfy = origin(phone["approval"]), origin(phone["ntfy"])
         topic = phone["topic"]
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic) or not token.is_file():
-            raise ValueError("Invalid phone settings")
+            raise Said("Invalid phone settings")
         agents = {a for a in settings["tools"] if a != "git" and prefs[a]}
         # An agent that is switched off may be missing without keeping the other one from starting.
         check_tools(settings["tools"], agents)
         repo = Path(settings["workspace"])
         if repo == root or repo in root.parents or root in repo.parents:
-            raise ValueError("Keep the repository separate from the desktop profile")
+            raise Said("Keep the repository separate from the desktop profile")
         sessions.configure(root, repo, {n: p for n, p in settings["tools"].items() if n in agents | {"git"}}, prefs)
         try:
             workspace = sessions.validate_folder(repo.as_posix(), None).as_posix()
@@ -158,7 +158,7 @@ def load(root, prefs=None):
                           "Bring it back to the same place, then start again. For another folder, set up a new profile.",
                           kept="Your settings are unchanged.", action="again", detail="project folder check failed") from None
         if not workspace.isprintable() or "|" in workspace or len(workspace) > 400:
-            raise ValueError("The repository path cannot be represented safely")
+            raise Said("The repository path cannot be represented safely")
     else:
         url = ntfy = "https://offline.invalid"
         topic = "disabled"

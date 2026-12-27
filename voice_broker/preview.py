@@ -30,9 +30,9 @@ def build():
                         f'<style nonce="{nonce}">' + (UI / "style.css").read_text() + '</style>')
     script = "window.previewData=" + json.dumps(data).replace("<", "\\u003c") + ";\n"
     script += "\n".join((UI / name).read_text(encoding="utf-8").replace('"use strict";\n', "", 1)
-                        for name in ("preview.js", "words.js", "app.js"))
+                        for name in ("preview.js", "words.js", "picture.js", "app.js"))
     script = '"use strict";\n' + script
-    html = html.replace('<script src="/words.js"></script>\n', "")
+    html = html.replace('<script src="/words.js"></script>\n', "").replace('<script src="/picture.js"></script>\n', "")
     return html.replace('<script src="/app.js"></script>', f'<script nonce="{nonce}">' + script + '</script>')
 
 

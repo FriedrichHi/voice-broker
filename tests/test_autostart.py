@@ -89,6 +89,8 @@ def test_on_windows(monkeypatch):
         autostart.switch(True, location())
         monkeypatch.setattr(autostart, "_task", lambda: True)
         assert autostart.state(location()) == "both"
+        monkeypatch.setattr(autostart, "_task", lambda: None)
+        assert autostart.state(location()) == "perhaps"
         autostart.switch(False, location())
         assert autostart.state(location()) == "task"
         monkeypatch.setattr(autostart, "_task", lambda: False)

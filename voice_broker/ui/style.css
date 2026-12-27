@@ -1,4 +1,4 @@
-/* System fonts only, thin lines instead of boxes, and gold for one thing: the deck of the bridge. */
+/* System fonts only, thin lines instead of boxes, and gold for one thing: what asks for your yes. */
 :root {
   color-scheme: light;
   --paper: #f3f8f5;
@@ -13,8 +13,8 @@
   --gold: #ffca50;
   --bad: #a33a1a;
   --bad-ground: #ffeae2;
-  --tower: #052f2c;
-  --rope: #52ae98;
+  --phone: #052f2c;
+  --rope: #5a9f8d;
 }
 :root.dark {
   color-scheme: dark;
@@ -29,7 +29,8 @@
   --ground: #0c3835;
   --bad: #ff997e;
   --bad-ground: #3a211b;
-  --tower: #f3f8f5;
+  --phone: #0f4a43;
+  --rope: #4c8f7d;
 }
 * {
   box-sizing: border-box;
@@ -544,41 +545,144 @@ summary {
   display: none;
 }
 
-/* the bridge */
-.bridge {
+/* how a request gets here */
+.way {
+  margin: 30px 0 10px;
+}
+.way > svg {
   display: block;
   width: 100%;
-  max-width: 660px;
-  margin: 26px 0 6px;
+  height: auto;
 }
-.bridge text {
+.way text {
   fill: var(--ink);
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 17px;
 }
-.cable {
+.way .soft {
+  fill: var(--soft);
+}
+.way .strong,
+.way .on-yes {
+  font-weight: 700;
+}
+.way [font-size="11"] {
+  font-size: 11px;
+}
+.way [font-size="11.5"],
+.way [font-size="12.5"] {
+  font-size: 12.5px;
+}
+.way [font-size="14"] {
+  font-size: 14px;
+}
+.way .strand,
+.way .gold {
   fill: none;
-  stroke: var(--soft);
+  stroke: var(--rope);
+  stroke-width: 1.3;
+}
+.way .gold {
+  stroke: var(--gold);
+  stroke-width: 3;
+}
+.way:not(.on) .then {
+  stroke: var(--line);
+  stroke-width: 1.3;
+  stroke-dasharray: 2 7;
+}
+.way.off .strand,
+.way.off .gold {
+  stroke: var(--line);
+  stroke-width: 1.3;
+  stroke-dasharray: 2 7;
+}
+.way .bubble,
+.way .card {
+  fill: var(--surface);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.way .shell {
+  fill: var(--phone);
+}
+.way .glass {
+  fill: var(--ground);
+}
+.way .mark-ground {
+  fill: #052f2c;
+}
+.way .mark-line {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1.6;
+}
+.way .yes {
+  fill: var(--gold);
+}
+.way .on-yes {
+  fill: #082e2b;
+}
+.way .no {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.way.off .card,
+.way.off .card ~ * {
+  display: none;
+}
+.way .body {
+  fill: #052f2c;
+}
+.way .bar {
+  fill: #12493f;
+}
+.way .dots {
+  fill: #5fa892;
+}
+.way .window text {
+  fill: #f3f8f5;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  font-size: 15px;
+}
+.way .window .title {
+  font-family: inherit;
+  font-size: 13px;
+}
+.way .done {
+  fill: none;
+  stroke: #94eacf;
   stroke-width: 2;
 }
-.rope {
-  stroke: var(--rope);
-  stroke-width: 5;
-  stroke-linecap: round;
+.way:not(.on) .body {
+  fill: #4d6e66;
 }
-.tower {
-  fill: var(--tower);
+.way:not(.on) .bar {
+  fill: #5d7d73;
 }
-.deck,
-.leaf {
-  fill: var(--edge);
+.dark .way:not(.on) .body {
+  fill: #123632;
 }
-.leaf {
-  stroke: var(--edge);
-  stroke-width: 8;
+.dark .way:not(.on) .bar {
+  fill: #1b4741;
 }
-.bridge.on .deck {
-  fill: var(--gold);
+.way ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 34px;
+  margin-top: 14px;
+  list-style: none;
+}
+.way li svg {
+  display: none;
+}
+.way li strong {
+  display: block;
+  font-size: 1.12rem;
+  letter-spacing: -0.015em;
+}
+.way li span {
+  color: var(--soft);
 }
 
 /* setup */
@@ -759,7 +863,7 @@ dialog form {
     padding-inline: 12px;
     font-size: 0.8125rem;
   }
-  .wide {
+  #mode .wide {
     display: none;
   }
   /* one line: the step you are at by name, the others as bars */
@@ -797,11 +901,25 @@ dialog form {
   .facts dt {
     padding-bottom: 2px;
   }
-  .bridge text {
-    font-size: 21px;
-  }
-  .bridge text:nth-of-type(2) {
+  /* too small to read down here: the three steps as lines, each with its sign */
+  .way > svg {
     display: none;
+  }
+  .way ol {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .way li {
+    display: flex;
+    gap: 14px;
+  }
+  .way li svg {
+    display: block;
+    flex: 0 0 34px;
+    height: 34px;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.8;
   }
 }
 @media (max-width: 370px) {

@@ -17,7 +17,7 @@ from voice_broker.audit import Audit
 from voice_broker.core import Broker
 from voice_broker.notify import NtfyNotifier, send_link
 from voice_broker.passkey import Passkeys
-from voice_broker.problems import Problem, UNCHANGED, ours
+from voice_broker.problems import Problem, Said, UNCHANGED
 from voice_broker.server import BoundedHTTPServer, decide_handler, listener_address, start_escalator
 from voice_broker.store import Store
 
@@ -42,24 +42,24 @@ def location():
 def check(root):
     if (not root.is_absolute() or root.resolve(strict=True) != root or root.is_symlink()
             or root.is_junction() or not root.is_dir()):
-        raise ValueError("Choose a local profile directory without links")
+        raise Said("Choose a local profile directory without links")
     if os.name == "nt":
         if sys.version_info < (3, 13) or len(root.drive) != 2:
-            raise ValueError("Use Python 3.13 or newer with a local Windows user profile")
+            raise Said("Use Python 3.13 or newer with a local Windows user profile")
     elif root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
-        raise ValueError("The profile must be private to this user")
+        raise Said("The profile must be private to this user")
     for item in root.iterdir():
         try:
             linked = item.is_symlink() or item.is_junction() or (item.is_file() and item.stat().st_nlink != 1)
         except FileNotFoundError:  # SQLite journals may disappear during a concurrent read.
             continue
         if linked:
-            raise ValueError("Linked profile files are not allowed")
+            raise Said("Linked profile files are not allowed")
 
 
 def initialize(root):
     if os.name == "nt" and sys.version_info < (3, 13):
-        raise ValueError("Windows requires Python 3.13 or newer")
+        raise Said("Windows requires Python 3.13 or newer")
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     check(root)
     with (root / "desktop.json").open("x", encoding="utf-8") as file:
@@ -70,9 +70,9 @@ def require_standard_user():
     if os.name == "nt":
         import ctypes
         if ctypes.windll.shell32.IsUserAnAdmin():
-            raise ValueError("Use a non-elevated terminal")
+            raise Said("Use a non-elevated terminal")
     elif os.geteuid() == 0:
-        raise ValueError("Run as a non-root desktop user")
+        raise Said("Run as a non-root desktop user")
 
 
 def configure(root, args, *, token=None, tools=None):
@@ -80,15 +80,15 @@ def configure(root, args, *, token=None, tools=None):
     require_standard_user()
     with ipc.owner(root):
         if json.loads((root / "desktop.json").read_bytes()) != {"format": 1}:
-            raise ValueError("Already configured. Refusing to replace an active profile.")
+            raise Said("Already configured. Refusing to replace an active profile.")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.topic):
-            raise ValueError("Invalid ntfy topic")
+            raise Said("Invalid ntfy topic")
         if tools is None:
             tools = {name: policy.discover(name) for name in sorted(set(args.agent) | {"git"})}
         policy.check_tools(tools)
         repo = args.workspace.absolute()
         if repo == root or repo in root.parents or root in repo.parents:
-            raise ValueError("Choose a separate Git checkout")
+            raise Said("Choose a separate Git checkout")
         policy.sessions.configure(root, repo, tools)
         policy.sessions.validate_folder(repo.as_posix(), None)
         check_path(repo)
@@ -100,15 +100,15 @@ def configure(root, args, *, token=None, tools=None):
                         and Path(p).is_dir() and not Path(p).resolve().is_relative_to(repo)]
         if token is None:
             if not sys.stdin.isatty():
-                raise ValueError("Configure from an interactive terminal")
+                raise Said("Configure from an interactive terminal")
             token = getpass("Private ntfy publish token (input hidden): ").strip()
         if not token or not token.isascii() or not token.isprintable():
-            raise ValueError("Invalid publisher token")
+            raise Said("Invalid publisher token")
         settings = root / "desktop.json"
         pending = root / "profile.new"
         secret = root / "ntfy-token"
         if pending.exists() or secret.exists():
-            raise ValueError("Incomplete setup. Inspect profile.new and ntfy-token before retrying.")
+            raise Said("Incomplete setup. Inspect profile.new and ntfy-token before retrying.")
         created = []
         try:
             with pending.open("x", encoding="utf-8") as file:
@@ -135,7 +135,7 @@ def check_path(repo):
 
 def words(exc):
     """An error for people without the settings page. Never more than its kind if it isn't one of ours."""
-    return exc.words() if isinstance(exc, Problem) else str(exc) if ours(exc) else type(exc).__name__
+    return exc.words() if isinstance(exc, Problem) else str(exc) if isinstance(exc, Said) else type(exc).__name__
 
 
 @contextmanager
@@ -264,13 +264,13 @@ def open_app(root):
         if not settings.is_file() or not settings.stat().st_size:
             # The very first start was cut off. Go on only if there is nothing yet that could be lost.
             if any(root.iterdir()):
-                raise ValueError("Its settings file desktop.json is missing or empty. Move the folder below to another "
+                raise Said("Its settings file desktop.json is missing or empty. Move the folder below to another "
                                  "place, then start again. You then set up your phone anew.")
             with settings.open("x", encoding="utf-8") as file:   # never over settings that came back meanwhile
                 file.write(EMPTY_PROFILE)
         open_panel(root, failed=tell)
     except (OSError, ValueError, RuntimeError) as exc:
-        why = words(exc) if isinstance(exc, Problem) else str(exc) if type(exc) in (ValueError, RuntimeError) else f"The profile folder can't be used ({type(exc).__name__})."
+        why = words(exc) if isinstance(exc, Said) else f"The profile folder can't be used ({type(exc).__name__})."
         tell(f"Voice Broker could not open.\n\n{why}\n\nIts settings are in {root}")
         return 1
 
@@ -365,15 +365,15 @@ def run(args):
         print("Actions:", len(cfg.actions))
         result = ipc.call(root, {"op": "catalogue"}, timeout=2)
         if not result.get("actions"):
-            raise ValueError("Broker offline or busy. Check STOP and voice-desktop serve.")
+            raise Said("Broker offline or busy. Check STOP and voice-desktop serve.")
         if {a["name"] for a in result["actions"]} != set(cfg.actions):
-            raise ValueError("Restart the broker to pick up the current profile")
+            raise Said("Restart the broker to pick up the current profile")
         print("Live catalogue OK")
     elif cmd in ("devices", "remove"):
         from voice_broker import enrol
         cfg = policy.load(root)
         if not cfg.rp_id:
-            raise ValueError("Configure the phone first")
+            raise Said("Configure the phone first")
         notifier, keys = phone_services(cfg, root)
         if cmd == "devices":
             return enrol.show(keys)
@@ -383,7 +383,7 @@ def run(args):
         require_standard_user()
         cfg = policy.load(root)
         if not cfg.rp_id or not ipc.call(root, {"op": "catalogue"}, timeout=2).get("actions"):
-            raise ValueError("Configure the phone and start the broker first")
+            raise Said("Configure the phone and start the broker first")
         notifier, keys = phone_services(cfg, root)
         token = keys.new_enrolment()
         send_link(notifier, "Add your passkey", "Open once on your phone within 15 minutes.",

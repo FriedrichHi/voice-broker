@@ -83,6 +83,7 @@ def _task():
 
 def state(root):
     """'on' or 'off'. 'task' when the script's sign-in task does it, 'both' when that and this page's entry do.
+    'perhaps' when this page's entry does and Windows doesn't say whether the task does too.
     'other' when an entry of that name exists that this program didn't make for this profile, or that can't be
     read, and 'unknown' when Windows doesn't say."""
     if os.name == "nt":
@@ -93,7 +94,7 @@ def state(root):
         task = _task() if root == location() else False     # the task only ever starts the usual profile
         if found is None:
             return {True: "task", False: "off", None: "unknown"}[task]
-        return "both" if task else "on"
+        return {True: "both", False: "on", None: "perhaps"}[task]
     file = _file()
     try:
         if file.is_symlink():
@@ -119,7 +120,7 @@ def switch(on, root):
     if now == "other":
         raise Problem("There is already a start entry with this name that Voice Broker didn't make for these settings.",
                       "Remove it in your system's settings for startup apps, then try again.", field="autostart", kept=UNCHANGED)
-    if (now in ("on", "both")) == bool(on):
+    if (now in ("on", "both", "perhaps")) == bool(on):
         return
     if os.name == "nt":
         _registry(root, value=_registry(root)[1] if on else None, remove=not on)
