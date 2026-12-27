@@ -91,8 +91,8 @@ def test_a_click_that_fails_hands_over_a_text_that_says_why(root, said, monkeypa
 
 
 def test_a_click_that_fails_never_repeats_what_python_says(root, said, monkeypatch):
-    monkeypatch.setattr(dashboard, "open_panel", lambda *_, **__: int("something private"))
-    assert start(root) == 1 and "(ValueError)" in said[0] and "private" not in said[0]
+    monkeypatch.setattr(dashboard, "open_panel", lambda *_, **__: int("sample-topic"))
+    assert start(root) == 1 and "(ValueError)" in said[0] and "sample-topic" not in said[0]
 
 
 def test_an_unexpected_error_shows_its_kind_and_not_its_text(root, said, monkeypatch):
