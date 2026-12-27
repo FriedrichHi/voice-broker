@@ -222,9 +222,10 @@ def call(root, message, timeout=CLIENT_TIMEOUT):
                     return answer
                 time.sleep(.05)
             tidy(db, "DELETE FROM calls WHERE ticket=?", key)
-    except (sqlite3.Error, TimeoutError, ValueError):
+    except (sqlite3.Error, TimeoutError, ValueError) as exc:
         if not sent:
-            return offline
+            # A file somebody else keeps locked says nothing about the broker. It is there more likely than not.
+            return full if isinstance(exc, TimeoutError) or locked(exc) else offline
     return {"outcome": "unknown", "request_key": message.get("request", {}).get("idempotency_key", ""),
             "say": "No final answer. Use ops_check with the original ID or key. Do not resubmit."}
 

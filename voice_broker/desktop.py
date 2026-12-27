@@ -22,9 +22,9 @@ from voice_broker.server import BoundedHTTPServer, decide_handler, listener_addr
 from voice_broker.store import Store
 
 EMPTY_PROFILE = '{"format":1}\n'
-STOP_SECONDS = 10
+STOP_SECONDS = ipc.CLIENT_TIMEOUT + 2     # an answer on its way waits that long for a locked mailbox
 # What `quit` says to the installer, which can only read a number.
-WAS_OFF, STOPPED, WORKING, STUCK, STOPPED_BUT_WORKING = 0, 10, 11, 12, 13
+WAS_OFF, STOPPED, WORKING, STUCK, STOPPED_BUT_WORKING, STILL_STOPPING = 0, 10, 11, 12, 13, 14
 SETUP_MUTEX, SYNCHRONIZE = "VoiceBrokerSetup-71B5396C", 0x100000
 LOG = "broker.log"          # what the running broker says; written anew at every start
 LOG_BEGINS = "Started "
@@ -214,7 +214,10 @@ def serve(root):
 
 def command(root):
     """How to call this installation from a terminal, for the things that have no button."""
-    call = f'"{Path(sys.executable).absolute()}" -I -m voice_broker.desktop'
+    exe = Path(sys.executable).absolute()
+    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").is_file():
+        exe = exe.with_name("python.exe")       # the one the icon starts can't show anything in a terminal
+    call = f'"{exe}" -I -m voice_broker.desktop'
     if os.name == "nt":
         call = "& " + call          # PowerShell takes a quoted path for a text otherwise
     return call if root == location() else f'{call} --profile "{root}"'
@@ -293,7 +296,9 @@ def leave(root):
         if broker:
             pause.touch()
         if not ipc.let_go(root, STOP_SECONDS):
-            return STUCK                    # the pause stays: it ends when it can, and the next start clears it
+            # The pause stays: the broker ends when it can, and the next start clears it. The installer has to
+            # know that it ran, because nobody else would start it again.
+            return STILL_STOPPING if broker and not ipc.Off(root).stopped() else STUCK
         found = STOPPED if broker and not ipc.Off(root).stopped() else WAS_OFF
         try:
             pause.unlink(missing_ok=True)
@@ -358,6 +363,8 @@ def run(args):
         configure(root, args)
         print("Phone and worker configured. Start the broker and enrol the phone.")
     elif cmd == "serve":
+        if getattr(args, "after_setup", False):
+            ipc.let_go(root, STOP_SECONDS)      # the one that was asked to stop may still be finishing something
         serve(root)
     elif cmd == "mcp":
         from voice_broker import mcp_adapter

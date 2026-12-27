@@ -103,14 +103,15 @@ def words(agent, workspace, clear=False):
     description. The exact request always comes with them."""
     who, where = NAMES[agent], folder_words(workspace)
     look = "Your assistant can tell you how it is going."
-    stop = f"{look} To stop {who}, ask it to interrupt this session. That comes to your phone, too."
+    stop = (f"Your assistant can tell you whether it did, and how it is going. To stop {who}, ask it to interrupt "
+            "this session. That comes to your phone, too.")
     return {
         "list": dict(description=f"List the {who} sessions. They work in {workspace}."),
         "start": dict(label=f"Start {{name}} ({who})", says=f"Start a {who} session called {{name}} in {where}.",
-                      after=f"{who} has the task and starts in a moment. {stop}",
+                      after=f"The task is waiting for {who}, which should start on it in a moment. {stop}",
                       description=f"Start a {who} session. It works in {workspace}."),
         "message": dict(label=f"Message {{target}} ({who})", says=f"Send a message to {{target}}, a {who} session in {where}.",
-                        after=f"{who} has the message and starts on it in a moment. {stop}",
+                        after=f"The message is waiting for {who}, which should start on it in a moment. {stop}",
                         description=f"Send a message to a {who} session. It works in {workspace}."),
         "end": dict(label=f"End {{target}} ({who})", says=f"End {{target}}, a {who} session. If it is still working, it is told to stop."
                          + (" Its transcript is deleted." if clear else ""),

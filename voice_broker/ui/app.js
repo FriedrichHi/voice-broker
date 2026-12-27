@@ -310,7 +310,7 @@ ${controls(button("step-choose", "Back"), button("phone-done", "Next", "primary"
 <dt>Who can approve</dt><dd>Everybody who can read the topic on your ntfy server. Allow only your phone to read it.</dd>
 <dt>Works while</dt><dd>This computer is switched on, awake and online.</dd>
 <dt>Starts by itself</dt><dd>${STARTS.includes(where?.autostart) ? "Yes, that is switched on already." : where?.autostart === "off" ? "Not unless you switch it on." : "This page can't tell. Look under What runs and where."}</dd>
-<dt>Runs without asking you</dt><dd>Asking whether Voice Broker is there, listing sessions, reading their answers, and closing windows. Starting, messaging and ending take your tap, or a permission window: a time you allow with one tap, in which it need not ask each time. Interrupting always takes your tap.</dd></dl>
+<dt>Runs without asking you</dt><dd>Asking whether Voice Broker is there, listing sessions, reading their questions and answers, reading requests with their text, also refused ones, and closing windows. Starting, messaging and ending take your tap, or a permission window: a time you allow with one tap, in which it need not ask each time. Interrupting always takes your tap.</dd></dl>
 ${progress()}
 ${busy ? (checks.at(-1)?.state === "running" ? "<p>The code is on its way.</p>" : controls(button("halt", "Stop checking"))) : controls(button("step-phone", "Back"), button("send", "Check and send a code", "primary"))}`;
   },
@@ -489,7 +489,7 @@ const pages = {
   limits() {
     return (
       title("Permissions", "What your assistant may do without asking each time, and how often it may ask. These settings are never copied to or from another computer.") +
-      section("Always the same", "", `<dl class="facts"><dt>Runs at once</dt><dd>Asking whether Voice Broker is there, listing sessions, reading answers, closing windows.</dd><dt>Takes your tap</dt><dd>Starting, messaging, interrupting and ending a session, and opening a window.</dd><dt>Never in a window</dt><dd>Interrupting. That always asks you.</dd></dl>`) +
+      section("Always the same", "", `<dl class="facts"><dt>Runs at once</dt><dd>Asking whether Voice Broker is there, listing sessions, reading their questions and answers, reading requests with their text, also refused ones, closing windows.</dd><dt>Takes your tap</dt><dd>Starting, messaging, interrupting and ending a session, and opening a window.</dd><dt>Never in a window</dt><dd>Interrupting. That always asks you.</dd></dl>`) +
       section("Windows", "", settings("ceiling", "namesOnly")) +
       section("Requests", "", settings("expiry", "limit")) +
       section("What is kept", "Two of three records can be shortened here. The audit file can't.", settings("retention", "history") + controls(link("where", "See all files")))

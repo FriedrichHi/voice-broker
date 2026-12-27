@@ -129,6 +129,7 @@ const
   WORKING = 11;
   STUCK = 12;
   STOPPED_BUT_WORKING = 13;
+  STILL_STOPPING = 14;
   { The program doesn't start while this is there, see desktop.py. }
   MUTEX = 'VoiceBrokerSetup-71B5396C';
   NOT_FINISHED = 9;
@@ -146,7 +147,7 @@ const
     'Let agents finish, close Codex, Hermes and other assistants, then try again. The program was not changed.';
 
 var
-  WasRunning, Finished: Boolean;
+  WasRunning, Finished, FirstTime: Boolean;
   KnownVersion: String;
   ExitCode: Integer;
 
@@ -382,7 +383,8 @@ begin
   if not Exec(Part('\python\python.exe'), START + 'quit', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Answer) then
     Answer := -1;
   Log('quit answered ' + IntToStr(Answer));
-  WasRunning := (Answer = STOPPED) or (Answer = STOPPED_BUT_WORKING);
+  { Also one that ends a little later: it doesn't come back by itself. }
+  WasRunning := (Answer = STOPPED) or (Answer = STOPPED_BUT_WORKING) or (Answer = STILL_STOPPING);
 #ifdef Blind
   Answer := -1;
 #endif
@@ -391,6 +393,9 @@ begin
 #endif
   if (Answer = WORKING) or (Answer = STOPPED_BUT_WORKING) then
     Result := AGENT_WORKS
+  else if Answer = STILL_STOPPING then
+    Result := 'Voice Broker is still finishing something, so it did not stop in time.' + #13#10 + #13#10 +
+      'Wait a minute, then try again. The program was not changed.'
   else if Answer = STUCK then
     Result := 'Voice Broker is running and did not stop, or somebody is still setting it up in a terminal.' + #13#10 + #13#10 +
       'Finish that, or open it and choose Stop Voice Broker. Then try again. The program was not changed.'
@@ -596,6 +601,7 @@ begin
   if CurStep <> ssPostInstall then Exit;
   Finished := True;
   Update := DirExists(Part(''));
+  FirstTime := not Update;
   if ChangeOver then begin
     Discard(Part('.old'));                                  { what stays, the next run takes away }
     if not StartAgain then
@@ -664,7 +670,11 @@ begin
     WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker was not installed';
     WizardForm.FinishedLabel.Caption := 'Nothing new is on this computer. Your settings are the same.' + #13#10 + #13#10 +
       'Look at what your virus scanner says.' + #13#10 + 'Then run this installer again.';
-    if DirExists(Part('.old')) then begin
+    if FirstTime then begin
+      if DirExists(Part('')) or DirExists(Part('.new')) then
+        WizardForm.FinishedLabel.Caption := 'Some of its files are left. They do not work.' + #13#10 + 'Your settings are the same.' + #13#10 + #13#10 +
+          'Look at what your virus scanner says.' + #13#10 + 'Then run this installer again.';
+    end else if DirExists(Part('.old')) then begin
       WizardForm.FinishedHeadingLabel.Caption := 'Voice Broker does not work right now';
       WizardForm.FinishedLabel.Caption := 'Your settings are the same.' + #13#10 + #13#10 +
         'Restart the computer.' + #13#10 + 'Then run this installer again.' + #13#10 + 'If Voice Broker ran before, open it and start it.';

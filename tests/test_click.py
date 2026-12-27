@@ -180,6 +180,30 @@ def test_a_full_queue_is_busy_and_not_stopped(root):
         assert not (found := dashboard.status(root))["online"] and not found["busy"]
 
 
+def test_a_locked_mailbox_is_busy_and_not_stopped(root):
+    """The page would hide Stop and an open window otherwise, while both still count."""
+    desktop.initialize(root)
+    with closing(sqlite3.connect(root / "inbox.db", isolation_level=None)) as db:
+        db.executescript("CREATE TABLE calls(ticket TEXT PRIMARY KEY, created REAL, body TEXT, answer TEXT);"
+                         "CREATE TABLE heartbeat(stamp REAL);")
+        db.execute("INSERT INTO heartbeat VALUES(?)", (time.time(),))
+        db.execute("BEGIN EXCLUSIVE")
+        assert "This request was not sent" in ipc.call(root, {"op": "request", "request": {}}, timeout=.3)["say"]
+        assert (found := dashboard.status(root))["online"] and found["busy"]
+        db.execute("ROLLBACK")
+        assert db.execute("SELECT count(*) FROM calls").fetchone() == (0,)
+    (root / "inbox.db").write_text("not a database, but long enough to be looked at as one" * 20)
+    assert not (found := dashboard.status(root))["online"] and not found["busy"]
+
+
+def test_the_command_for_a_terminal_can_show_something_there(root, tmp_path, monkeypatch):
+    windowed, plain = tmp_path / "pythonw.exe", tmp_path / "python.exe"
+    monkeypatch.setattr(sys, "executable", str(windowed))
+    assert str(windowed) in desktop.command(root)       # better than a program that isn't there
+    plain.touch()
+    assert str(plain) in desktop.command(root) and str(windowed) not in desktop.command(root)
+
+
 def test_the_icon_is_a_picture():
     data = icon.png(32)
     assert data[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", data[16:24]) == (32, 32)

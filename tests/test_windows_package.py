@@ -67,7 +67,20 @@ def test_quit_stops_the_broker_and_lets_it_start_again(root, broker):
 def test_quit_says_when_the_broker_does_not_stop(root, broker, monkeypatch):
     monkeypatch.setattr(desktop, "STOP_SECONDS", .3)
     broker.clear()
-    assert leave(root) == desktop.STUCK
+    assert leave(root) == desktop.STILL_STOPPING and (root / "PAUSE").exists()      # so the installer starts it again
+    (root / "STOP").touch()
+    assert leave(root) == desktop.STUCK         # the owner wants it off, so nobody does
+
+
+def test_the_start_after_an_update_waits_for_the_one_that_still_stops(root, broker, monkeypatch):
+    monkeypatch.setattr(desktop, "STOP_SECONDS", .3)
+    broker.clear()
+    assert leave(root) == desktop.STILL_STOPPING
+    monkeypatch.setattr(desktop, "STOP_SECONDS", 20)
+    began = []
+    monkeypatch.setattr(desktop, "serve", lambda root: began.append(ipc.let_go(root, 0)))
+    threading.Timer(.5, broker.set).start()
+    assert desktop.main(["--profile", str(root), "--after-setup", "serve"]) is None and began == [True]
 
 
 def test_quit_never_ends_a_working_agent(root, broker, monkeypatch):
@@ -134,7 +147,7 @@ def test_what_goes_in_is_pinned_and_fits_the_program(build):
 def test_the_installer_and_the_program_mean_the_same(build):
     script = (WINDOWS / "voice-broker.iss").read_text()
     assert "AppId={{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}" in script and "PrivilegesRequired=lowest" in script
-    for name in ("STOPPED", "WORKING", "STUCK", "STOPPED_BUT_WORKING"):
+    for name in ("STOPPED", "WORKING", "STUCK", "STOPPED_BUT_WORKING", "STILL_STOPPING"):
         assert re.search(rf"^  {name} = {getattr(desktop, name)};$", script, re.M)
     assert f"MUTEX = '{desktop.SETUP_MUTEX}'" in script and f"SetupMutex={desktop.SETUP_MUTEX}" in script
     assert dashboard.UNINSTALL_KEY in script
