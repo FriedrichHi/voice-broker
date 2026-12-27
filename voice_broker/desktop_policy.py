@@ -92,7 +92,41 @@ def check_tools(tools, agents=None):
                           detail=f"{name} is not a local .exe", kept=UNCHANGED)
 
 
-def actions(agents, workspace):
+def folder_words(workspace):
+    """The project folder by its last name, if that can't be read as anything else, for the sentences on the phone."""
+    name = Path(workspace).name
+    return f"the folder “{name}”" if re.fullmatch(r"\w[\w .-]{0,39}", name) else "your project folder"
+
+
+def words(agent, workspace, clear=False):
+    """What the phone says for each command: the title, the sentence, what runs once it is approved, and the
+    description. The exact request always comes with them."""
+    who, where = NAMES[agent], folder_words(workspace)
+    look = "Your assistant can tell you how it is going."
+    stop = f"{look} To stop {who}, ask it to interrupt this session. That comes to your phone, too."
+    return {
+        "list": dict(description=f"List the {who} sessions. They work in {workspace}."),
+        "start": dict(label=f"Start {{name}} ({who})", says=f"Start a {who} session called {{name}} in {where}.",
+                      after=f"{who} has the task and starts in a moment. {stop}",
+                      description=f"Start a {who} session. It works in {workspace}."),
+        "message": dict(label=f"Message {{target}} ({who})", says=f"Send a message to {{target}}, a {who} session in {where}.",
+                        after=f"{who} has the message and starts on it in a moment. {stop}",
+                        description=f"Send a message to a {who} session. It works in {workspace}."),
+        "end": dict(label=f"End {{target}} ({who})", says=f"End {{target}}, a {who} session. If it is still working, it is told to stop."
+                         + (" Its transcript is deleted." if clear else ""),
+                    after=f"The session is told to end. What it changed in the folder stays. {look}",
+                    description=f"End a {who} session{' and delete its transcript' if clear else ''}. It works in {workspace}."),
+        "interrupt": dict(label=f"Interrupt {{target}} ({who})",
+                          says=f"Interrupt {{target}}, a {who} session. It is told to stop what it is doing right now.",
+                          after=f"The session is told to stop. It stays, so you can send it another message later. {look}",
+                          description=f"Interrupt a {who} session. It works in {workspace}."),
+        "answer": dict(description=f"Read the last answer of a {who} session. It works in {workspace}."),
+        "transcript": dict(description=f"Read all of a {who} session. It works in {workspace}."),
+    }
+
+
+def actions(agents, workspace, clear=False):
+    """`clear`: ending a session deletes its transcript."""
     table = {"desktop.status": dict(tier="A", argv=["health"], description="Check the local broker")}
     if not agents:
         return table
@@ -101,10 +135,12 @@ def actions(agents, workspace):
         if agent not in ("codex", "hermes"):
             raise Said("Unknown desktop agent")
 
+        said = words(agent, workspace, clear)
+
         def add(name, tier, cmd, args=(), params=None, resolve=None):
             key = "worker." + name.format(agent)
             action = dict(tier=tier, argv=[agent + "-" + cmd, *args], params=params or {},
-                          description=f"{cmd} {agent} in {workspace}")
+                          **said[cmd])
             if resolve:
                 action["resolve"] = [agent + "-resolve", "{session}", resolve]
             if cmd in ("start", "end", "message"):
@@ -162,10 +198,16 @@ def load(root, prefs=None):
     else:
         url = ntfy = "https://offline.invalid"
         topic = "disabled"
-    table = actions(agents, workspace)
+    table = actions(agents, workspace, prefs["history"] == "clear-on-end")
     if phone:
-        table["desktop.check"] = dict(tier="B", argv=["check"], description="Test a phone tap")
-        table["desktop.verify"] = dict(tier="C", argv=["verify"], description="Test the phone passkey")
+        table["desktop.check"] = dict(
+            tier="B", argv=["check"], description="Test a phone tap", label="Test request",
+            says="This is a test. Approving it does nothing.",
+            after="Your phone reaches this computer. Nothing else happened.")
+        table["desktop.verify"] = dict(
+            tier="C", argv=["verify"], description="Test the phone passkey", label="Test your passkey",
+            says="This is a test of your passkey. Approving it does nothing else.",
+            after="Your passkey works. Nothing else happened.")
     if "worker.window" in table:
         if prefs["ceiling"]:
             table["worker.window"]["max_minutes"] = prefs["ceiling"]

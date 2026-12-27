@@ -37,6 +37,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from voice_broker import plain
 from voice_broker import store as st
 from voice_broker.audit import Audit
 from voice_broker.config import Config, Escalation, Nudge
@@ -139,7 +140,7 @@ class Escalator:
         # the last reminder: nothing listed will be announced again (those about to expire won't be)
         last = all(self._announced[r["id"]] >= len(esc.after_minutes) or r["expires"] - now < MIN_LEFT_SECONDS
                    for r in waiting)
-        title, text = summary(waiting, now, last)
+        title, text = summary(waiting, now, last, cfg)
         sent = {"ntfy": self._ntfy(title, text)}
         for r in waiting:                           # the alert covers every request it lists
             self._held.pop(r["id"], None)
@@ -169,7 +170,7 @@ class Escalator:
             if not listed:
                 continue
             at = self.clock()
-            title, text = summary(listed, at, last=False)
+            title, text = summary(listed, at, False, cfg)
             ok = self._send_nudge(title, text, nd.priority)
             self._pinged(listed, at, delivered=ok)
             self._audit("nudged", count=len(listed), ids=[r["id"] for r in listed], priority=nd.priority, ntfy=ok)
@@ -236,14 +237,20 @@ def _local_minutes(now: float) -> int:
     return t.tm_hour * 60 + t.tm_min
 
 
-def summary(waiting: list[dict[str, Any]], now: float, last: bool) -> tuple[str, str]:
+def _name(record: dict[str, Any], cfg: Config | None) -> str:
+    """The broker's own words for it, never text from the chat: the first sentence of the description, for an
+    action whose settings have plain words, else its kind and name in plain characters, with no ":" after them."""
+    action = cfg.actions.get(record["target"]) if cfg and record["kind"] == "action" else None
+    said = plain.first_sentence(action.description).rstrip(".") if action and action.says else ""
+    return said if 0 < len(said) <= MAX_NAME_CHARS and said.isprintable() else f"{_plain(record['kind'])} {_plain(record['target'])}"
+
+
+def summary(waiting: list[dict[str, Any]], now: float, last: bool, cfg: Config | None = None) -> tuple[str, str]:
     n = len(waiting)
     title = f"{n} approval{'s' if n != 1 else ''} waiting for you" + (" (last reminder)" if last else "")
     lines = []
     for r in waiting[:MAX_LISTED]:
-        # Names are the broker's own (an action's or a free command kind's, from its settings),
-        # never text from the voice; plain characters only, and no ":" after them.
-        name = f"{_plain(r['kind'])} {_plain(r['target'])}"
+        name = _name(r, cfg)
         waited = int((now - r["created"]) // 60)
         left = max(0, int((r["expires"] - now) // 60))
         lines.append(f"- {name}, {HOW.get(r['tier'], _plain(r['tier']))}, waiting {waited} min, {left} min left")

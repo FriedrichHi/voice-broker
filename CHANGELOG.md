@@ -14,6 +14,7 @@ The first public version. Earlier numbers were private previews.
 - The log is written however Voice Broker was started, and says when that was.
 - "What runs and where" shows where things are kept, what runs in the background, what leaves this computer, and the log.
 - Voice Broker can start with the computer. It is off until you switch it on there.
+- Requests on the phone are in plain words: Start “footer” (Codex) instead of worker.start_codex_session, how long there is to answer, and what else is waiting in one short line. The page shows the text from the chat in a box of its own and the exact request under Details. After your answer it says what happened, what runs now and how to stop it.
 - Errors say what happened, what stayed as it was and what to do, at the field they belong to, and stay until it is put right. A start that fails says why.
 - An installer for Windows that brings its own Python and needs no administrator rights, in `packaging/windows`. It isn't offered for download yet.
 - `voice-desktop quit` stops Voice Broker for an update, unless an agent is working.
