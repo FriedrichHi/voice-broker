@@ -32,7 +32,24 @@ def owner(root: Path):
             db.execute("BEGIN EXCLUSIVE")
         except sqlite3.OperationalError as exc:
             raise Running("Another desktop broker is already running") from exc
+        whose(root, clear=True)         # whoever gets the lock knows that no broker is there
         yield
+
+
+def whose(root, installation=None, clear=False):
+    """The installation the running broker belongs to. Empty if whoever holds the lock is no broker, but a
+    settings page that writes. The broker says so with `installation`."""
+    path = root / "RUNNING"
+    try:
+        if clear:
+            path.unlink(missing_ok=True)
+        elif installation:
+            path.write_text(installation, encoding="utf-8")
+        else:
+            return path.read_text(encoding="utf-8")
+    except OSError:
+        pass                            # not there, or read by somebody this very moment
+    return ""
 
 
 def let_go(root, seconds):

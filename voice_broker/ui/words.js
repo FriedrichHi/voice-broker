@@ -212,5 +212,6 @@ const PLACES = {
   sessions: ["Session conversations", "Questions and answers of your Codex and Hermes sessions. They stay unless you chose Delete them under Permissions before a session ended."],
   log: ["Log", "What Voice Broker said since its last start. Useful when something doesn't work."],
   program: ["The program itself", "Voice Broker and the Python it runs with. No settings are in here."],
+  older: ["An earlier installation", "It came from the source code, and this version doesn't need it. First give Codex and Hermes the new text under Agents, because they may still start the old one. Then delete this folder. It uses the same settings, which stay. If it started when you signed in, also remove the task whose name begins with VoiceBroker in Windows' Task Scheduler."],
   workspace: ["Your project folder", "The folder that sessions are started for."],
 };

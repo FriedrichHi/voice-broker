@@ -22,7 +22,7 @@ import webbrowser
 import segno
 
 from voice_broker import autostart, desktop, desktop_ipc as ipc, desktop_policy as policy, workflow
-from voice_broker.desktop import LOG, LOG_BEGINS
+from voice_broker.desktop import LOG, LOG_BEGINS, STOP_SECONDS
 from voice_broker.notify import _NoRedirect
 from voice_broker.problems import Problem, Said, UNCHANGED
 from voice_broker.server import BoundedHTTPServer
@@ -36,9 +36,10 @@ TTL = 1800
 MAX_SETTINGS_BYTES = 32768
 CODE_SECONDS, CODE_TRIES, CODE_PAUSE = 300, 5, 30
 START_SECONDS = 20          # a slow computer may need a while to load the program
-STOP_SECONDS = 10
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1"
 SLOW_SECONDS = 60           # for an allowed request that stops or starts the broker
 LOG_SHOWN = 20000
+CHANGES = {"send", "pair", "save", "apply", "autostart", "start"}
 NOT_SAVED = "No code was sent and nothing was saved."
 NOT_SURE = "Nothing was saved. The code may still arrive, but it won't count."
 
@@ -97,7 +98,8 @@ def state(root):
     prefs = workflow.load(root)
     return dict(**status(root), backup=(root / "previous-workflow.json").is_file(), schema=workflow.FIELDS, presets=workflow.PRESETS,
                 portable=list(workflow.PORTABLE), prefs=prefs, revision=revision(prefs),
-                platform=sys.platform, command=desktop.command(root), clients=desktop.client_config(root).split("\n\n"),
+                platform=sys.platform, command=desktop.command(root), installed=installed(), older=str(older() or ""),
+                clients=desktop.client_config(root).split("\n\n"),
                 available={n: available(n) for n in ("git", "codex", "hermes")},
                 agents=sorted(set(settings.get("tools", {})) - {"git"}),
                 missing=sorted(n for n, path in settings.get("tools", {}).items() if not usable(path)),
@@ -299,6 +301,27 @@ def size(path):
         return None
 
 
+def installed():
+    """Whether Windows' own list of installed apps can remove this: it knows the folder above the program's."""
+    if os.name != "nt" or Path(sys.prefix).parent.name != "program":
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
+            return Path(winreg.QueryValueEx(key, "InstallLocation")[0]) == Path(sys.prefix).parent.parent
+    except OSError:
+        return False
+
+
+def older():
+    """An installation from the source code beside this one. The installer leaves it alone, so the page has to say it's there."""
+    if os.name != "nt" or "LOCALAPPDATA" not in os.environ:
+        return None
+    path = Path(os.environ["LOCALAPPDATA"]) / "VoiceBrokerRuntime"
+    ours = (path / "Scripts/pythonw.exe").is_file() and (path / "Lib/site-packages/voice_broker").is_dir()
+    return path if ours and path.resolve() != Path(sys.prefix).resolve() else None
+
+
 def places(root):
     """Everything Voice Broker keeps on this computer. The ids are what `reveal` accepts."""
     found = json.loads((root / "desktop.json").read_bytes())
@@ -306,6 +329,8 @@ def places(root):
             ("sessions", root / "managed", None), ("log", root / LOG, True), ("program", Path(sys.prefix), None)]
     if found.get("workspace"):
         rows.append(("workspace", Path(found["workspace"]), None))
+    if older():
+        rows.append(("older", older(), None))
     return [dict(id=name, path=str(path), there=path.exists(), size=size(path) if is_file else None)
             for name, path, is_file in rows]
 
@@ -406,6 +431,8 @@ class Panel:
         desktop.check(root)
         self.expire()
         op = body["op"]
+        if op in CHANGES and desktop.in_setup():     # the installer ends this page, but never in the middle of saving
+            raise Problem("Voice Broker is being installed, updated or removed right now.", "Wait until that is done, then open it again.", kept=UNCHANGED)
         if op == "state":
             return self.view()
         if op == "status":
@@ -505,7 +532,7 @@ class Panel:
         return prefs, values
 
     def write(self, body):
-        with ipc.owner(self.root):
+        with desktop.changing(self.root):
             prefs, values = self.wanted(body)
             if body["op"] == "apply":
                 workflow.save_private(self.root / "previous-workflow.json", workflow.export(prefs))

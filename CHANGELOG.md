@@ -15,6 +15,8 @@ The first public version. Earlier numbers were private previews.
 - "What runs and where" shows where things are kept, what runs in the background, what leaves this computer, and the log.
 - Voice Broker can start with the computer. It is off until you switch it on there.
 - Errors say what happened, what stayed as it was and what to do, at the field they belong to, and stay until it is put right. A start that fails says why.
+- An installer for Windows that brings its own Python and needs no administrator rights, in `packaging/windows`. It isn't offered for download yet.
+- `voice-desktop quit` stops Voice Broker for an update, unless an agent is working.
 - `voice-broker mcp` does the same as `voice-desktop mcp`, for clients that only know the name of the package.
 
 **Fixed since 0.1.0a6**

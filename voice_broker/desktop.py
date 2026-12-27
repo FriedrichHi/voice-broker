@@ -22,6 +22,10 @@ from voice_broker.server import BoundedHTTPServer, decide_handler, listener_addr
 from voice_broker.store import Store
 
 EMPTY_PROFILE = '{"format":1}\n'
+STOP_SECONDS = 10
+# What `quit` says to the installer, which can only read a number.
+WAS_OFF, STOPPED, WORKING, STUCK, STOPPED_BUT_WORKING = 0, 10, 11, 12, 13
+SETUP_MUTEX, SYNCHRONIZE = "VoiceBrokerSetup-71B5396C", 0x100000
 LOG = "broker.log"          # what the running broker says; written anew at every start
 LOG_BEGINS = "Started "
 MAX_FOLDER = 400
@@ -74,7 +78,7 @@ def require_standard_user():
 def configure(root, args, *, token=None, tools=None):
     """`tools` are the programs the owner confirmed. Without them they are looked up now."""
     require_standard_user()
-    with ipc.owner(root):
+    with changing(root):
         if json.loads((root / "desktop.json").read_bytes()) != {"format": 1}:
             raise Said("Already configured. Refusing to replace an active profile.")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.topic):
@@ -175,6 +179,7 @@ def serve(root):
         off = ipc.Off(root)
         if off.stopped():
             raise Problem("Voice Broker was stopped and stays off.", "Start it on its page, or run voice-desktop enable first.", kept=UNCHANGED)
+        ipc.whose(root, sys.prefix)
         off.pause.unlink(missing_ok=True)       # left over: whoever paused it has let go of the lock
         cfg = policy.load(root)
         settings = json.loads((root / "desktop.json").read_bytes())
@@ -271,8 +276,70 @@ def open_app(root):
         return 1
 
 
+def leave(root):
+    """Stop the broker so that its files can be replaced or removed, but never under an agent's hands.
+    Unlike after `stop`, it can be started again without `enable`."""
+    if not root.is_dir():
+        return WAS_OFF
+    check(root)
+    managed, found = root / "managed", WAS_OFF
+    if policy.sessions.working(managed):
+        return WORKING
+    if not ipc.let_go(root, 0):
+        broker = ipc.whose(root)
+        if broker and broker != sys.prefix:
+            return WAS_OFF                  # it belongs to another installation, and none of our files are in use
+        pause = ipc.Off(root).pause         # the owner's own Stop stays what it is
+        if broker:
+            pause.touch()
+        if not ipc.let_go(root, STOP_SECONDS):
+            return STUCK                    # the pause stays: it ends when it can, and the next start clears it
+        found = STOPPED if broker and not ipc.Off(root).stopped() else WAS_OFF
+        try:
+            pause.unlink(missing_ok=True)
+        except OSError:
+            pass                            # the next start clears it
+        if policy.sessions.working(managed):         # one that began in the last moment, and outlives the broker
+            return STOPPED_BUT_WORKING
+    try:
+        for link in root.iterdir():                  # the way into a settings page that ends as well
+            if re.fullmatch(r"open-[0-9a-f]{12}\.html", link.name):
+                link.unlink(missing_ok=True)
+    except OSError:
+        pass                                         # it leads nowhere then, and what was found out counts
+    return found
+
+
+@contextmanager
+def changing(root):
+    """The lock for whoever writes settings. The installer may end a settings page, but only when no one holds this,
+    and from the moment it is there nothing new begins."""
+    with ipc.owner(root):
+        if in_setup():
+            raise Problem("Voice Broker is being installed, updated or removed right now.", "Wait until that is done, then open it again.", kept=UNCHANGED)
+        yield
+
+
+def in_setup():
+    """Whether Windows' installer or remover is at work. It must not find a program that has just begun."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenMutexW.restype = wintypes.HANDLE
+    kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenMutexW(SYNCHRONIZE, False, SETUP_MUTEX)
+    if handle:
+        kernel.CloseHandle(handle)
+    return bool(handle)
+
+
 def run(args):
     root, cmd = args.profile, args.command
+    if cmd == "quit":
+        return leave(root)
     if cmd == "open":
         return open_app(root)
     if cmd == "icon":
@@ -347,8 +414,9 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=location())
+    parser.add_argument("--after-setup", action="store_true", help=argparse.SUPPRESS)      # the installer's own calls
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("open", "init", "serve", "mcp", "clients", "doctor", "stop", "enable", "enrol", "devices"):
+    for name in ("open", "init", "serve", "mcp", "clients", "doctor", "stop", "enable", "quit", "enrol", "devices"):
         sub.add_parser(name)
     sub.add_parser("settings").add_argument("--no-browser", action="store_true")
     sub.add_parser("remove").add_argument("id")
@@ -358,8 +426,16 @@ def main(argv=None):
     setup.add_argument("--agent", action="append", choices=("codex", "hermes"), required=True)
     for name in ("approval", "ntfy", "topic"):
         setup.add_argument("--" + name, required=True)
+    args = parser.parse_args(argv)
+    if args.command != "quit" and not args.after_setup and in_setup():
+        text = "Voice Broker is being installed, updated or removed right now. Try again when that is done."
+        if args.command == "open":
+            tell(text)
+        else:
+            print(text, file=sys.stderr)
+        return 1
     try:
-        return run(parser.parse_args(argv))
+        return run(args)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, RuntimeError) as exc:
