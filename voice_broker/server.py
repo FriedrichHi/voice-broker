@@ -17,7 +17,7 @@ from typing import Any
 
 from voice_broker import config, pages
 from voice_broker.audit import Audit
-from voice_broker.core import Broker
+from voice_broker.core import APPROVED_ALREADY, Broker
 from voice_broker.escalate import Escalator
 from voice_broker.notify import NtfyNotifier
 from voice_broker.runner import SubprocessRunner
@@ -151,6 +151,9 @@ def decide_handler(broker: Broker) -> type[BaseHTTPRequestHandler]:
                     answer = broker.tier_c_confirm(match.group(1), token, body.get("credential"), source)
                 else:
                     return self._send(404, {"error": "not found"})
+                # Only the page asks for this. A button in the notification gets its answer at once.
+                if body.get("page") is True and answer.get("ok") and answer.get("state") in APPROVED_ALREADY:
+                    answer = {**answer, "state": broker.outcome(match.group(1) if match else str(body.get("id", "")))}
             except Exception as exc:  # noqa: BLE001 (the phone gets an answer; the error is recorded)
                 broker._audit_rejection("internal_error", where="phone", error=type(exc).__name__, source=source)
                 return self._send(500, {"error": "the broker hit an internal error"})

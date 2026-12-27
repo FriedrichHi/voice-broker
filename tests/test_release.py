@@ -260,7 +260,7 @@ def test_a_window_does_not_promise_what_its_actions_cannot_do():
     plan = core.build_plan(cfg, {"kind": "action", "target": "demo.window",
                                  "command": core.params_command({"minutes": "5", "sessions": "docs"})})
     listed = plan.details.split("WITHOUT a further tap:\n")[1].split("\n")
-    assert listed[0].strip() == "demo.preview" and listed[1].startswith("If one of them can start")
+    assert listed[0].strip() == "demo.preview: Print the session name without starting an agent." and listed[1].startswith("If one of them can start")
     assert "starting a new session" not in plan.details and "ending it" not in plan.details
 
 
