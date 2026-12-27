@@ -61,7 +61,7 @@ SETTLED = (st.DENIED, st.EXPIRED, st.CANCELLED, st.DONE, st.FAILED, st.REFUSED, 
 # States only an approval leads to. FAILED is not one of them: a notification that could not be
 # sent settles a request as failed too, and a second Approve on that must not read as a success.
 APPROVED_ALREADY = (st.APPROVED, st.RUNNING, st.DONE)
-UNTRUSTED_START = ("----- text from the chat, not checked by Voice Broker, exactly as it will be used; "
+UNTRUSTED_START = ("----- text from the chat, word for word, not checked by Voice Broker; "
                    "each line is marked >, the rest of a long line >> -----")
 UNTRUSTED_END = "----- end of the text -----"
 
@@ -177,6 +177,8 @@ class Plan:
     # the sentence names everything else there is to know, so the page may keep the exact request behind "Details".
     # It shows that of every other request from the start.
     usual: bool = False
+    # what the notification shows instead of `details`, for a request that can only be approved on its page
+    brief: str = ""
 
 
 @dataclass(frozen=True)
@@ -341,12 +343,12 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
     if action.stdin:
         stdin = values[action.stdin].encode()
     where = f"{host.user}@{host.address}" if host else "the broker host (service account)"
-    # What the owner decides on comes first: the target, then what the voice wrote; the rest follows.
+    # What the owner decides on comes first, the rest follows.
     texts = [(pname, values[pname]) for pname, kind in action.params if kind == "text"]
-    details = f"Target, as found on that machine just now: {visible(values[RESOLVED])}\n" if action.resolve else ""
-    details += "".join(f"{pname}: {visible(values[pname])}\n" for pname, kind in action.params if kind != "text")
-    details += "".join(f"{pname}:\n{UNTRUSTED_START}\n{quoted(text)}\n{UNTRUSTED_END}\n" for pname, text in texts)
-    details += f"Action: {name}\n{action.description}\nRuns on: {where}\nCommand: {shlex.join(action.argv)}"
+    said = "".join(f"{pname}:\n{UNTRUSTED_START}\n{quoted(text)}\n{UNTRUSTED_END}\n" for pname, text in texts)
+    found = f"Target, as found on that machine just now: {visible(values[RESOLVED])}\n" if action.resolve else ""
+    found += "".join(f"{pname}: {visible(values[pname])}\n" for pname, kind in action.params if kind != "text")
+    details = f"Action: {name}\n{action.description}\nRuns on: {where}\nCommand: {shlex.join(action.argv)}"
     details += f" < {action.stdin}" if action.stdin else ""
     review = review_of(*(text for _, text in texts)) if action.tier == "B" else ""
     target = certain_session(values, name)
@@ -354,8 +356,13 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
     usual = (action.tier == "B" and plain.names_everything(action, target)
              and not any(plain.slash_words(text) for _, text in texts)
              and all(visible(values[pname]) == values[pname] for pname, kind in action.params if kind != "text"))
+    # The target stands above the text, unless the sentence above both has named it already.
+    details = (said + found if usual else found + said) + details
+    # A message that can't approve, only lead to the page, needs no more than the sentence and the text. The page has
+    # the rest. Whatever can be approved from the message itself is in it, whole.
+    brief = said.rstrip() if usual and review == REVIEW_PAGE else ""
     return Plan("action", name, command if action.params else None, action.tier, argv, details, review, values,
-                stdin=stdin, label=label, says=says, after=action.after, texts=tuple(texts), usual=usual)
+                stdin=stdin, label=label, says=says, after=action.after, texts=tuple(texts), usual=usual, brief=brief)
 
 
 def certain_session(values: dict[str, str], action: str = "") -> str | None:
@@ -711,9 +718,9 @@ class Broker:
         return True
 
     def _notify(self, plan: Plan, rec: dict[str, Any], token: str) -> dict[str, Any]:
-        queue = self._queue_line(rec)
+        queue, details = self._queue_line(rec), plan.brief or plan.details
         try:
-            title = self.notifier.send(rec, token, plan.details, plan.review,
+            title = self.notifier.send(rec, token, details, plan.review,
                                        label=plan.label, says=plan.says, queue=queue)
         except (OSError, TooLongToShow) as exc:
             # The notification may have gone out even though sending reported an error (a reply that
@@ -734,7 +741,7 @@ class Broker:
         # The caller cannot see the phone: it gets the same words, to tell the owner what to look for.
         # `phone` is what the notification shows: the words give way when the exact request would
         # not fit with them (notify.fitting_head), and then the phone shows none.
-        shown = fitting_head(plan.says, queue, plan.details)
+        shown = fitting_head(plan.says, queue, details)
         phone = {"title": title if isinstance(title, str) else plan.label,
                  "says": plan.says if shown else "",
                  "queue": queue if shown == plain.head(plan.says, queue) else ""}
@@ -801,7 +808,8 @@ class Broker:
         if decision == "deny":
             settled = self._settle(rec, st.DENIED, "denied", source)
             if not settled["ok"]:
-                settled["reason"] = f"this request is already {(self.store.get(approval_id) or rec)['state']}"
+                state = (self.store.get(approval_id) or rec)["state"]
+                settled = {"ok": False, "state": state, "reason": f"this request is already {state}"}
             return settled
         if decision != "approve":
             return {"ok": False, "reason": "decision must be approve or deny"}

@@ -116,7 +116,7 @@ SCRIPT = r"""(() => {
     catch { throw unsure(); }
     if (r.status >= 500) throw unsure();
     const j = await r.json().catch(() => ({}));
-    if (r.ok && j.ok !== true) throw unsure();  // the answer was cut off
+    if (r.ok && j?.ok !== true) throw unsure();  // the answer was cut off
     if (!r.ok) throw Object.assign(new Error(sentence(j.reason || j.error || ('error ' + r.status))), {state: j.state});
     return j;
   };
@@ -222,6 +222,8 @@ SCRIPT = r"""(() => {
     interrupted: () => ['Approved, but it was cut off.', 'Nobody can tell whether it ran. Check before you ask for it again.'],
   };
   const approved = (answer) => {
+    // Somebody was faster, perhaps on another device: what was true then may be over by now.
+    if (answer.reason === 'already approved') return done('This request is over.', PAST[answer.state] || PAST.approved, 20);
     const [head, more] = (CAME[answer.state] || (() => ['Approved.', 'Your assistant can tell you what comes of it.']))();
     done(head, more, 20, ['failed', 'refused', 'cancelled', 'interrupted'].includes(answer.state));
   };
@@ -229,7 +231,7 @@ SCRIPT = r"""(() => {
     buttons(false); answered = true;
     try { await what(); clearInterval(ticking); $('left').textContent = ''; }
     catch (e) {
-      if (PAST[e.state]) { clearInterval(ticking); over(); return msg('This request is over.', PAST[e.state] + (e.state === 'done' && after ? ' ' + after : ''), !['approved', 'running', 'done'].includes(e.state)); }
+      if (PAST[e.state]) { clearInterval(ticking); over(); return msg('This request is over.', PAST[e.state], !['approved', 'running', 'done'].includes(e.state)); }
       answered = false;
       msg(e.unsure ? 'No answer from your computer.' : not, e.message, true);
       if (Date.now() < ends) buttons(true); else over();

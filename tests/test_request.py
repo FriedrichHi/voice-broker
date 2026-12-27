@@ -84,6 +84,7 @@ def test_the_page_has_all_that_the_request_holds_and_keeps_the_texts_apart(made)
     page = broker.review_details(got["id"], token(sent[-1]))
     plan = core.build_plan(cfg, {"kind": "action", "target": "worker.start_codex_session", "command": got["command"]})
     assert page["details"] == plan.details and page["details"] in sent[-1]["message"]
+    assert plan.details.startswith("text:\n" + core.UNTRUSTED_START)     # the sentence has named the session
     for part in ("name: footer", core.quoted(FAKE), "Action: worker.start_codex_session", "Runs on:", "Command: codex-start ", "website"):
         assert part in page["details"]
     assert page["texts"] == [{"name": "text", "text": FAKE}] and page["usual"] and page["asked_ago"] == 0 and page["expires_in"] == 120
@@ -123,14 +124,37 @@ def test_details_only_start_closed_when_the_sentence_names_everything(change, us
     assert (action.tier == "B" and plain.names_everything(action, None)) is usual
 
 
+def test_a_message_that_only_leads_to_the_page_is_short_and_the_page_has_everything(made):
+    broker, sent, _ = made
+    long = "\n".join(f"Line {n} of a longer task." for n in range(12))
+    got = ask(broker, "worker.message_codex_session", session="footer", text=long)
+    message = sent[-1]
+    assert [a["label"] for a in message["actions"]] == ["Read and approve", "Deny"] and core.quoted(long) in message["message"]
+    assert not any(exact in message["message"] for exact in ("Command:", "Action:", "Runs on:", "Target,"))
+    page = broker.review_details(got["id"], token(message))
+    assert all(exact in page["details"] for exact in ("Command:", "Action: worker.message_codex_session", "Runs on:", "Target,", core.quoted(long)))
+    broker.decide(got["id"], token(message), "deny")
+    # Whatever can be approved in the message itself is in it, whole.
+    for action, params in (("worker.message_codex_session", dict(session="footer", text="short")), ("worker.end_codex_session", dict(session="footer"))):
+        got = ask(broker, action, **params)
+        assert sent[-1]["actions"][0]["label"] == "Approve" and broker.review_details(got["id"], token(sent[-1]))["details"] in sent[-1]["message"]
+        broker.decide(got["id"], token(sent[-1]), "deny")
+    # And one whose sentence can't name everything keeps the exact request in the message, too.
+    ask(broker, "worker.message_codex_session", session="footer", text="/model x\n" + long)
+    assert sent[-1]["actions"][0]["label"] == "Read and approve" and "Command:" in sent[-1]["message"]
+
+
 @pytest.mark.parametrize("params, says, resolve, usual", [
     ({"target": "session", "text": "text"}, "Message {target}.", [], False),            # a value called target isn't the one that was found
     ({"session": "session", "text": "text"}, "Message {target}.", ["look", "{session}"], True),
+    ({"session": "session", "text": "text"}, "Message {target}.", ["look", "{session}"], None),
     ({"session": "session", "to": "session", "text": "text"}, "Copy {target}.", ["look", "{session}", "{to}"], False),
     ({"session": "session", "to": "session", "text": "text"}, "Copy {target} to {to}.", ["look", "{session}"], False),
     ({"session": "session", "to": "session", "text": "text"}, "Copy {target} ({session}) to {to}.", ["look", "{session}"], True)])
 def test_the_found_session_stands_for_no_other_value(params, says, resolve, usual):
     argv = ["run", *(["{resolved}"] if resolve else []), *("{%s}" % name for name in params if "{%s}" % name not in resolve)]
+    if usual is None:                                   # the command also takes the name as it was asked for
+        argv, usual = [*argv, "{session}"], False
     action = config._action("sample", {"tier": "B", "argv": argv, "params": params, "resolve": resolve, "says": says}, {})
     assert plain.names_everything(action, "found" if resolve else None) is usual
 

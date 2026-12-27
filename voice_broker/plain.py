@@ -107,7 +107,7 @@ def names_everything(action: Action, target: str | None) -> bool:
         return False
     sessions = [name for name, kind in action.params if kind == "session"]
     # The found session stands for the one that was asked for, if that is the only one there is.
-    found = set(sessions) if action.resolve and len(sessions) == 1 and "{%s}" % sessions[0] in action.resolve else set()
+    found = {name for name in sessions if len(sessions) == 1 and "{%s}" % name in action.resolve and "{%s}" % name not in action.argv}
     return all(name in named | found for name, kind in action.params if kind != "text")
 
 
