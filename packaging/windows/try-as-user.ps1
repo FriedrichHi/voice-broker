@@ -77,7 +77,9 @@ Assert ((Install $blind) -eq 0) 'a first installation works'
 $somebody = Start-Process $python -ArgumentList '-I', '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
 Start-Sleep 2
 Assert ((Install $blind) -ne 0) 'an update that notices nothing is still refused while something runs'
-Assert ((Test-Path $python) -and !(Test-Path "$app\program.old")) 'and the program has its name back'
+Assert ((Test-Path $python) -and !(Test-Path "$app\program.old")) 'and the program is in its place'
+$said = Get-Content (Join-Path $env:TEMP 'setup.log') -Raw
+Assert ($said -like "*In use: $app\program\python\*" -and $said -notlike '*\program.old\python\*') 'where it was all the time'
 $code = Remove
 Assert ($code -ne 0 -and !$somebody.HasExited) "and so is removing, with exit code $code"
 & $python -I -c "import voice_broker.server, mcp, webauthn"

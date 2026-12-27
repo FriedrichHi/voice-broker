@@ -335,10 +335,11 @@ begin
   if not Result then Log('Files of the program are missing or damaged');
 end;
 
-{ Gives the program's folder another name, but only keeps it that way if nothing runs in it. }
+{ Gives the program's folder another name, but only keeps it that way if nothing runs in it. The look before it proves
+  nothing, because something may start right after it. It spares a program that runs being without its folder. }
 function MoveAside(Name: String): Boolean;
 begin
-  Result := RenameSoon(Part(''), Part(Name));
+  Result := Unused(Part('')) and RenameSoon(Part(''), Part(Name));
   if Result and not Unused(Part(Name)) then begin
     RenameSoon(Part(Name), Part(''));
     Result := False;
