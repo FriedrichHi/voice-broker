@@ -422,7 +422,7 @@ const pages = {
     const connected = s.recent.some((r) => !["desktop.check", "desktop.verify"].includes(r.target));
     const todo = s.phone
       ? [connected || ["Tell your assistant about Voice Broker", "Your assistant is the chat you ask in, today Codex or Hermes. Copy a few lines into its settings file.", link("agents", "Show me")]].filter(Array.isArray)
-      : [["Connect your phone", "Until then your assistant can only ask whether Voice Broker is there.", button("step-welcome", "Set it up", "primary")]];
+      : [["Connect your phone", "Your assistant is the chat you ask in, today Codex or Hermes. Until your phone is connected, it can only ask whether Voice Broker is there.", button("step-welcome", "Set it up", "primary")]];
     return (
       title({ Running: "Voice Broker is running", Stopped: "Voice Broker is stopped", "Not running": "Voice Broker isn't running", Stopping: "Voice Broker is stopping" }[head] || esc(head), esc(sub)) +
       way() +
