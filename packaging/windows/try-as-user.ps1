@@ -25,8 +25,16 @@ function Install([string]$File = $Setup, [string[]]$More = @()) {
     return $code
 }
 function Remove {
-    $p = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+    $p = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$(Join-Path $env:TEMP 'remove.log')`"" -PassThru
     return Wait-Only $p
+}
+# Says what is left, and who might hold it.
+function Test-Gone {
+    if (Wait-For { !(Test-Path $app) }) { return $true }
+    Get-ChildItem $app -Recurse -Force | Select-Object -First 20 -ExpandProperty FullName | Out-Host
+    Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python|unins|_iu' -or $_.CommandLine -like '*Voice*' } | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" } | Out-Host
+    Get-Content (Join-Path $env:TEMP 'remove.log') | Select-String 'use|left|delet.*fail|fail|put back|quit' | Select-Object -Last 25 | Out-Host
+    return $false
 }
 function Running { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$app\*" }) }
 function Wait-For([scriptblock]$Test, [int]$Seconds = 40) {
@@ -109,7 +117,7 @@ Set-Content (Join-Path $app 'program.old') 'mine'
 Assert ((Install) -ne 0 -and (Get-Content (Join-Path $app 'program.old')) -eq 'mine' -and (Test-Path $python)) 'a file in the way is named, not deleted'
 Remove-Item (Join-Path $app 'program.old')
 Assert ((Remove) -eq 0) 'removing says that it worked'
-Assert (Wait-For { !(Test-Path $app) }) 'and nothing of the program is left'
+Assert (Test-Gone) 'and nothing of the program is left'
 
 Assert ((Install) -eq 0) 'installs without showing anything'
 Assert ((Test-Path $python) -and (Test-Path $icon)) 'the program and its icon in the Start menu are there'
@@ -215,7 +223,7 @@ $link = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
 $link.TargetPath = "$env:SystemRoot\System32\notepad.exe"; $link.Arguments = ''; $link.Save()
 
 Assert ((Remove) -eq 0) 'removing works while everything of ours runs'
-Assert (Wait-For { !(Test-Path $app) }) 'removing takes the whole program folder away'
+Assert (Test-Gone) 'removing takes the whole program folder away'
 Assert (!(Test-Path $icon) -and !(Entry) -and !(Running)) 'and the icon, the start entry and everything that ran'
 Assert ((Kept) -eq $before) 'the settings stay'
 Assert (Test-Path $desktop) 'an icon that somebody replaced stays'
