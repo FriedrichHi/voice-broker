@@ -22,6 +22,7 @@ URGENT_PRIORITY = 5
 # notification and all of it on the page; one that is approved from the notification itself must
 # fit whole or is not sent at all.
 MAX_MESSAGE_BYTES = 3500
+MAX_SENTENCE_BYTES = 1000  # of the plain words, in a message that only leads to the page
 CUT_NOTE = "\n[... cut here; open it to read all of it]"
 CUT_NOTICE = "\n[... shortened. The parameters of the request are in the audit file.]"  # it has no page to open
 
@@ -110,10 +111,15 @@ def send_link(notifier: "NtfyNotifier", title: str, text: str, label: str, url: 
 REVIEW_NOTE = "Open it to read all of it. Approve is on that page.\n\n"
 
 
-def fitting_head(says: str, queue: str, details: str) -> str:
+def fitting_head(says: str, queue: str, details: str, page_only: bool = False) -> str:
     """The plain words above the exact request, as many as fit with it whole: the sentence and the
     queue line, else the sentence alone, else none. Only the request itself must be shown, so the
-    words never make a request too long to show."""
+    words never make a request too long to show. With `page_only` nothing is approved here and the page
+    shows all of it, so the words stay and what follows them is cut."""
+    if page_only:
+        if len(says.encode()) > MAX_SENTENCE_BYTES:     # the time below it has to stay in view
+            says = says.encode()[:MAX_SENTENCE_BYTES].decode(errors="ignore") + " [...]"
+        return plain.head(says, queue) if says else ""
     for head in (plain.head(says, queue), plain.head(says)):
         if says and len((head + details).encode()) <= MAX_MESSAGE_BYTES:
             return head
@@ -129,7 +135,7 @@ def message(topic: str, approval_url: str, approval: dict[str, Any], token: str,
     extra = []
     review = "page" if review is True else (review or "")
     name = label or f"{approval['kind']} {approval['target']}"
-    head = fitting_head(says, queue, details)
+    head = fitting_head(says, queue, details, approval["tier"] == "C" or review == "page")
     exact, details = details, head + details
     page = {"action": "view", "label": "Read and approve",
             "url": f"{passkey_url or approval_url}/b/{approval['id']}#{token}", "clear": True}

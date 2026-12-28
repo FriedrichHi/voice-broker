@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import json
 import socket
+import sys
 import threading
 import time
 import urllib.request
@@ -17,6 +19,8 @@ from voice_broker import config, core, plain, store as st
 from voice_broker.audit import Audit
 from voice_broker.runner import Result, powershell_encoded, ssh_argv
 from voice_broker.server import decide_handler, dispatch, peer_uid
+
+service = pytest.mark.skipif(sys.platform != "linux", reason="Only the Linux service does this")
 
 TOML = """
 [broker]
@@ -280,6 +284,7 @@ def test_powershell_commands_are_encoded_not_quoted():
                                "-NoProfile -NonInteractive -EncodedCommand ") and ";" not in argv[-1]
 
 
+@service
 def test_the_socket_answers_only_the_allowed_user(world):
     broker, *_ = world
     a, b = socket.socketpair(socket.AF_UNIX)
@@ -358,6 +363,7 @@ def test_changed_notification_settings_need_a_restart(world):
     assert out["state"] == st.REFUSED and "restart the broker" in out["say"] and not runner.calls
 
 
+@service
 def test_the_real_runner_keeps_only_the_cap_and_kills_on_timeout():
     from voice_broker.runner import SubprocessRunner
     import sys
@@ -378,8 +384,11 @@ def test_the_phone_endpoint_limits_connections(world):
     try:
         second = socket.create_connection(("127.0.0.1", port))
         second.settimeout(3)
-        second.sendall(b"POST /decide HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
-        assert second.recv(100) == b""  # closed without an answer
+        answer = b""
+        with suppress(ConnectionError):  # a system may also say "reset" for what was closed unread
+            second.sendall(b"POST /decide HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
+            answer = second.recv(100)
+        assert answer == b""  # closed without an answer; one that stays open runs into the time limit
         second.close()
     finally:
         hog.close()
@@ -388,6 +397,7 @@ def test_the_phone_endpoint_limits_connections(world):
 
 # -- round 3 fixes ----------------------------------------------------
 
+@service
 def test_the_runner_times_out_even_after_output_closes_and_kills_descendants(tmp_path):
     from voice_broker.runner import SubprocessRunner
     import sys

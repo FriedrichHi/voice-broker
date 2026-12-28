@@ -27,7 +27,7 @@ from voice_broker import plain
 from voice_broker import store as st
 from voice_broker.audit import Audit
 from voice_broker.config import PLACEHOLDER, RESOLVED, Action, Config
-from voice_broker.notify import Notifier, TooLongToShow, fitting_head
+from voice_broker.notify import MAX_MESSAGE_BYTES, Notifier, TooLongToShow, fitting_head
 from voice_broker.runner import CommandTooLong, LaunchFailed, Runner, remote_for_argv, remote_for_free, ssh_argv
 
 MAX_COMMAND_CHARS = 2000  # anything longer can't be shown whole on the phone, so it's refused
@@ -35,6 +35,7 @@ MAX_KEY_CHARS = 128
 HOUR_SECONDS = 3600
 MAX_WAIT_SECONDS = 10.0
 TIER_A_WAIT_SECONDS = 8.0
+OUTCOME_WAIT_SECONDS = 4.0  # the page's connection is cut after 10 (server.HTTP_DEADLINE_SECONDS)
 WAIT_STEP_SECONDS = 0.25
 MAX_AUDITED_REJECTIONS_PER_HOUR = 100
 ALLOWED_CONTROLS = {"\n", "\t"}
@@ -60,9 +61,13 @@ SETTLED = (st.DENIED, st.EXPIRED, st.CANCELLED, st.DONE, st.FAILED, st.REFUSED, 
 # States only an approval leads to. FAILED is not one of them: a notification that could not be
 # sent settles a request as failed too, and a second Approve on that must not read as a success.
 APPROVED_ALREADY = (st.APPROVED, st.RUNNING, st.DONE)
-UNTRUSTED_START = ("----- text from the voice (untrusted), exactly as it will be used; "
+UNTRUSTED_START = ("----- text from the chat, word for word, not checked by Voice Broker; "
                    "each line is marked >, the rest of a long line >> -----")
 UNTRUSTED_END = "----- end of the text -----"
+
+
+def _columns(text: str) -> int:
+    return sum(4 if ch == "\t" else 2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
 
 
 def quoted(text: str) -> str:
@@ -73,10 +78,18 @@ def quoted(text: str) -> str:
     for line in text.split("\n"):
         pieces, width = [""], 0
         for ch in line:
-            columns = 4 if ch == "\t" else 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+            columns = _columns(ch)
             if width + columns > QUOTE_WIDTH:
-                pieces.append("")
-                width = 0
+                # after the last blank, if there is one, so that no word is torn; every character stays
+                kept, blank, rest = pieces[-1].rpartition(" ")
+                if not blank or ch == " ":
+                    kept, blank, rest = pieces[-1], "", ""
+                pieces[-1] = kept + blank
+                pieces.append(rest)
+                width = _columns(rest)
+                if width + columns > QUOTE_WIDTH:   # a wide character after a word that fills the line
+                    pieces.append("")
+                    width = 0
             pieces[-1] += ch
             width += columns
         shown += [QUOTE_MARK + pieces[0], *(MORE_MARK + piece for piece in pieces[1:])]
@@ -169,6 +182,17 @@ class Plan:
     # the plain words the owner reads first (plain.py): a short label for the title, one sentence
     label: str = ""
     says: str = ""
+    # what the page says once it runs
+    after: str = ""
+    # what the chat wrote, by parameter, for the page to show in ordinary type
+    texts: tuple[tuple[str, str], ...] = ()
+    # the sentence names everything else there is to know, so the page may keep the exact request behind "Details".
+    # It shows that of every other request from the start.
+    usual: bool = False
+    # what the notification shows instead of `details`, for a request that can only be approved on its page
+    brief: str = ""
+    # what the notice about a step in a window shows: always the target first, because that text may be cut
+    notice: str = ""
 
 
 @dataclass(frozen=True)
@@ -275,7 +299,13 @@ def _ends(minutes: int) -> str:
             "if you approve now.\n")
 
 
-def _window_plan(action: Action, command: Any, values: dict[str, str]) -> Plan:
+def _what(cfg: Config, name: str) -> str:
+    """What a covered action does, after its name, if its description is one line."""
+    said = cfg.actions[name].description
+    return ": " + plain.first_sentence(said) if said.strip() and said.isprintable() else ""
+
+
+def _window_plan(cfg: Config, action: Action, command: Any, values: dict[str, str]) -> Plan:
     minutes = int(values["minutes"])
     if minutes > action.max_minutes:
         raise RequestError(f"a window can be at most {action.max_minutes} minutes")
@@ -290,7 +320,7 @@ def _window_plan(action: Action, command: Any, values: dict[str, str]) -> Plan:
     details = (f"WINDOW of {minutes} minutes, for {whom}.\n" + _ends(minutes)
                + (f"Longer than {ONE_TAP_WINDOW_MINUTES} minutes, so it takes your fingerprint.\n" if long_window else "")
                + "In it these run WITHOUT a further tap:\n"
-               + "".join(f"  {covered}\n" for covered in action.window)
+               + "".join(f"  {covered}{_what(cfg, covered)}\n" for covered in action.window)
                + ("If one of them can start or reopen a session, a new one under one of these names counts too.\n"
                   if names else "")
                + "Each one is sent to your phone as it runs, with a Stop button that closes the window.\n"
@@ -302,8 +332,11 @@ def _window_plan(action: Action, command: Any, values: dict[str, str]) -> Plan:
     if names:
         says += " The same names apply across the listed actions."
     label = f"{minutes}-minute window, " + ("all sessions" if not names else ", ".join(map(plain.quote, names)))
-    return Plan("action", action.name, command, "C" if long_window else action.tier, [], details, "", values,
-                Window(action.window, names, minutes), label=label, says=says)
+    # Too long for a notification: then it is read and approved on the page, like a long text.
+    review = REVIEW_PAGE if len(details.encode()) > MAX_MESSAGE_BYTES else ""
+    return Plan("action", action.name, command, "C" if long_window else action.tier, [], details, review, values,
+                Window(action.window, names, minutes), label=label, says=says,
+                after="The window is open. Every step in it sends you a message with a button that closes the window.")
 
 
 def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
@@ -318,28 +351,45 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
     if action.window:
         if cfg.named_windows_only and values["sessions"] == ALL_SESSIONS:
             raise RequestError("This machine requires a named session")
-        return _window_plan(action, command, values)
+        return _window_plan(cfg, action, command, values)
     host = cfg.hosts[action.host] if action.host else None
     argv, stdin = _on_host(cfg, action, action.argv, values)
     if action.stdin:
         stdin = values[action.stdin].encode()
     where = f"{host.user}@{host.address}" if host else "the broker host (service account)"
-    # What the owner decides on comes first: the target, then what the voice wrote; the rest follows.
+    # What the owner decides on comes first, the rest follows.
     texts = [(pname, values[pname]) for pname, kind in action.params if kind == "text"]
-    details = f"Target, as found on that machine just now: {visible(values[RESOLVED])}\n" if action.resolve else ""
-    details += "".join(f"{pname}: {visible(values[pname])}\n" for pname, kind in action.params if kind != "text")
-    details += "".join(f"{pname}:\n{UNTRUSTED_START}\n{quoted(text)}\n{UNTRUSTED_END}\n" for pname, text in texts)
-    details += f"Action: {name}\n{action.description}\nRuns on: {where}\nCommand: {shlex.join(action.argv)}"
+    said = "".join(f"{pname}:\n{UNTRUSTED_START}\n{quoted(text)}\n{UNTRUSTED_END}\n" for pname, text in texts)
+    found = f"Target, as found on that machine just now: {visible(values[RESOLVED])}\n" if action.resolve else ""
+    found += "".join(f"{pname}: {visible(values[pname])}\n" for pname, kind in action.params if kind != "text")
+    details = f"Action: {name}\n{action.description}\nRuns on: {where}\nCommand: {shlex.join(action.argv)}"
     details += f" < {action.stdin}" if action.stdin else ""
     review = review_of(*(text for _, text in texts)) if action.tier == "B" else ""
-    label, says = plain.action_words(action, values, certain_session(values))
+    target = certain_session(values, name)
+    label, says = plain.action_words(action, values, target)
+    # Only the managed worker finds a session by a name that is the only one of its kind. Elsewhere two can share one,
+    # and their folders tell them apart.
+    managed = action.resolve[:1] in (("codex-resolve",), ("hermes-resolve",))
+    usual = (action.tier == "B" and plain.names_everything(action, target) and (managed or not action.resolve)
+             and not any(plain.slash_words(text) for _, text in texts)
+             and all(visible(values[pname]) == values[pname] for pname, kind in action.params if kind != "text"))
+    # The target stands above the text, unless the sentence above both has named it already.
+    notice = found + said + details
+    details = said + found + details if usual else notice
+    # A message that can't approve, only lead to the page, needs no more than the sentence and the text. The page has
+    # the rest. Whatever can be approved from the message itself is in it, whole.
+    brief = said.rstrip() if usual and review == REVIEW_PAGE else ""
     return Plan("action", name, command if action.params else None, action.tier, argv, details, review, values,
-                stdin=stdin, label=label, says=says)
+                stdin=stdin, label=label, says=says, after=action.after, texts=tuple(texts), usual=usual, brief=brief,
+                notice=notice)
 
 
-def certain_session(values: dict[str, str]) -> str | None:
+def certain_session(values: dict[str, str], action: str = "") -> str | None:
     """The session a resolved line names, when the line has the plain form that names it for
-    certain (CERTAIN_SESSION_LINE); None for any other line, or none."""
+    certain (CERTAIN_SESSION_LINE, or MANAGED_LINE of the same agent); None for any other line, or none."""
+    if action.endswith(("_codex_session", "_hermes_session")):
+        managed = MANAGED_LINE.fullmatch(values.get(RESOLVED, ""))
+        return managed.group(2) if managed and action.endswith(f"_{managed.group(1)}_session") else None
     line = CERTAIN_SESSION_LINE.fullmatch(values.get(RESOLVED, ""))
     return line.group(1) if line and len(line.group(1)) <= CERTAIN_NAME_CHARS else None
 
@@ -540,7 +590,7 @@ class Broker:
         try:
             # The notice goes out before the command starts; if it cannot be sent, nothing runs.
             self.notifier.window_notice(
-                f"Requested in your window ({left} min left): {plan.target}", plan.details, window["id"], window["stop"],
+                f"Requested in your window ({left} min left): {plan.label if cfg.actions[plan.target].label else plan.target}", plan.notice or plan.details, window["id"], window["stop"],
                 priority=cfg.in_window_priority)
         except (OSError, TooLongToShow) as exc:
             self.store.finish(record["id"], st.FAILED, {"error": "could not show it on the phone: " + type(exc).__name__})
@@ -687,9 +737,9 @@ class Broker:
         return True
 
     def _notify(self, plan: Plan, rec: dict[str, Any], token: str) -> dict[str, Any]:
-        queue = self._queue_line(rec)
+        queue, details = self._queue_line(rec), plan.brief or plan.details
         try:
-            title = self.notifier.send(rec, token, plan.details, plan.review,
+            title = self.notifier.send(rec, token, details, plan.review,
                                        label=plan.label, says=plan.says, queue=queue)
         except (OSError, TooLongToShow) as exc:
             # The notification may have gone out even though sending reported an error (a reply that
@@ -710,7 +760,7 @@ class Broker:
         # The caller cannot see the phone: it gets the same words, to tell the owner what to look for.
         # `phone` is what the notification shows: the words give way when the exact request would
         # not fit with them (notify.fitting_head), and then the phone shows none.
-        shown = fitting_head(plan.says, queue, plan.details)
+        shown = fitting_head(plan.says, queue, details, rec["tier"] == "C" or plan.review == REVIEW_PAGE)
         phone = {"title": title if isinstance(title, str) else plan.label,
                  "says": plan.says if shown else "",
                  "queue": queue if shown == plain.head(plan.says, queue) else ""}
@@ -719,8 +769,9 @@ class Broker:
         return {**current, "phone": phone,
                 "say": f"I've sent it to your phone as \"{phone['title']}\". {said} Open it and {how} to run it."}
 
-    def _queue_line(self, rec: dict[str, Any]) -> str:
-        """When it was sent and, if others are waiting too, which one this is and what the others are."""
+    def _queue_line(self, rec: dict[str, Any], whole: bool = False) -> str:
+        """When it was sent, how long there is to answer and what else is waiting. `whole`, for the page:
+        also which one of them this is, and when each was sent."""
         now = self.clock()
         try:
             waiting = [{**r, "sent": time.strftime("%H:%M:%S", time.localtime(r["created"]))}
@@ -728,7 +779,9 @@ class Broker:
         except Exception:  # noqa: BLE001 (the request still goes out; only this line is lost)
             waiting = []
         sent = time.strftime("%H:%M:%S", time.localtime(rec["created"]))
-        return plain.queue_line(sent, rec["id"], waiting, self._label_of)
+        if whole:
+            return plain.queue_line(sent, rec["id"], waiting, self._label_of)
+        return f"Sent {sent}. {plain.answer_by(round(rec['expires'] - rec['created']))}" + plain.short_queue(waiting, rec["id"], self._label_of)
 
     def _label_of(self, rec: dict[str, Any]) -> str:
         """The label a waiting request was sent under, built again from its record."""
@@ -772,7 +825,11 @@ class Broker:
                                   source=source)
             return {"ok": False, "reason": "unknown request or wrong token"}
         if decision == "deny":
-            return self._settle(rec, st.DENIED, "denied", source)
+            settled = self._settle(rec, st.DENIED, "denied", source)
+            if not settled["ok"]:
+                state = (self.store.get(approval_id) or rec)["state"]
+                settled = {"ok": False, "state": state, "reason": f"this request is already {state}"}
+            return settled
         if decision != "approve":
             return {"ok": False, "reason": "decision must be approve or deny"}
         if rec["state"] in APPROVED_ALREADY:
@@ -799,7 +856,8 @@ class Broker:
             current = self.store.get(approval_id)
             if current is not None and current["state"] in APPROVED_ALREADY:
                 return self._repeated(current, source)   # a second tap that lost the race to the first
-            return {"ok": False, "reason": "already decided"}
+            state = (current or rec)["state"]
+            return {"ok": False, "reason": f"this request is already {state}", "state": state}
         self.audit.write("approved", id=approval_id, canonical_hash=rec["canonical_hash"], via=via, source=source)
         try:
             plan = build_plan(cfg, {"kind": rec["kind"], "target": rec["target"], "command": rec["command"]})
@@ -836,7 +894,7 @@ class Broker:
             self._settle(rec, st.EXPIRED, "expired", source)
             return None, {"ok": False, "reason": "this request expired"}
         if rec["state"] != st.PENDING:
-            return None, {"ok": False, "reason": f"this request is already {rec['state']}"}
+            return None, {"ok": False, "reason": f"this request is already {rec['state']}", "state": rec["state"]}
         return rec, None
 
     @staticmethod
@@ -852,13 +910,28 @@ class Broker:
         rec, err = self._tier_c_record(approval_id, token, tier, source)
         if err:
             return err
+        cfg, now = self.load_config(), self.clock()
         try:
-            plan = build_plan(self.load_config(), {"kind": rec["kind"], "target": rec["target"], "command": rec["command"]})
+            plan = build_plan(cfg, {"kind": rec["kind"], "target": rec["target"], "command": rec["command"]})
         except RequestError as exc:
             return {"ok": False, "reason": str(exc)}
-        # the page shows the same plain words as the notification, above the exact request
-        return {"ok": True, "details": plain.head(plan.says) + plan.details if plan.says else plan.details,
-                "expires_in": max(0, round(rec["expires"] - self.clock()))}
+        covered = plan.opens.actions if plan.opens else ()
+        # The page shows the same plain words as the notification, and always the exact request. `texts` is what
+        # the chat wrote, a second time and in ordinary type. It is a field of its own, so that the page can keep
+        # it apart from its own words.
+        return {"ok": True, "details": plan.details, "says": plan.says or plan.label or plan.target, "after": plan.after,
+                "texts": [{"name": name, "text": text} for name, text in plan.texts], "usual": plan.usual,
+                "covers": [cfg.actions[name].description or name for name in covered],
+                "waiting": self._queue_line(rec, whole=True), "asked_ago": max(0, round(now - rec["created"])),
+                "expires_in": max(0, round(rec["expires"] - now))}
+
+    def outcome(self, approval_id: str) -> str:
+        """What came of a request that was approved on a page just now, if that shows within a few seconds.
+        Only its state: what it printed goes to the one who asked. The caller has checked the token."""
+        try:
+            return str(self.wait_status(approval_id, OUTCOME_WAIT_SECONDS)["state"])
+        except Exception:  # noqa: BLE001 (it is approved all the same, and the page must not say otherwise)
+            return st.APPROVED
 
     def tier_c_options(self, approval_id: str, token: str, source: str = "") -> dict[str, Any]:
         rec, err = self._tier_c_record(approval_id, token, source=source)

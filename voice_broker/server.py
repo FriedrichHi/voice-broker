@@ -17,7 +17,7 @@ from typing import Any
 
 from voice_broker import config, pages
 from voice_broker.audit import Audit
-from voice_broker.core import Broker
+from voice_broker.core import APPROVED_ALREADY, Broker
 from voice_broker.escalate import Escalator
 from voice_broker.notify import NtfyNotifier
 from voice_broker.runner import SubprocessRunner
@@ -151,6 +151,9 @@ def decide_handler(broker: Broker) -> type[BaseHTTPRequestHandler]:
                     answer = broker.tier_c_confirm(match.group(1), token, body.get("credential"), source)
                 else:
                     return self._send(404, {"error": "not found"})
+                # Only the page asks for this. A button in the notification gets its answer at once.
+                if body.get("page") is True and answer.get("ok") and answer.get("state") in APPROVED_ALREADY:
+                    answer = {**answer, "state": broker.outcome(match.group(1) if match else str(body.get("id", "")))}
             except Exception as exc:  # noqa: BLE001 (the phone gets an answer; the error is recorded)
                 broker._audit_rejection("internal_error", where="phone", error=type(exc).__name__, source=source)
                 return self._send(500, {"error": "the broker hit an internal error"})
@@ -212,6 +215,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
                  max_connections: int = MAX_HTTP_CONNECTIONS) -> None:
         super().__init__(address, handler)
         self._slots = threading.BoundedSemaphore(max_connections)
+        self._timers: dict[Any, threading.Timer] = {}
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
@@ -224,13 +228,24 @@ class BoundedHTTPServer(ThreadingHTTPServer):
             raise
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
-        timer = threading.Timer(HTTP_DEADLINE_SECONDS, _cut, args=(request,))
-        timer.start()
+        self._timers[request] = self._cut_after(request, HTTP_DEADLINE_SECONDS)
         try:
             super().process_request_thread(request, client_address)
         finally:
-            timer.cancel()
+            self._timers.pop(request).cancel()
             self._slots.release()
+
+    def _cut_after(self, request: Any, seconds: float) -> threading.Timer:
+        timer = threading.Timer(seconds, _cut, args=(request,))
+        timer.daemon = True
+        timer.start()
+        return timer
+
+    def allow(self, request: Any, seconds: float) -> None:
+        """More time to answer one request. Only for one that was read whole and allowed: until then the
+        short deadline counts, so that a stranger can't hold a thread."""
+        self._timers[request].cancel()
+        self._timers[request] = self._cut_after(request, seconds)
 
 
 def _cut(request: socket.socket) -> None:
@@ -276,6 +291,10 @@ def listener_address(address: str) -> tuple[str, int]:
 
 
 def main() -> None:
+    if sys.argv[1:] == ["mcp"]:
+        # The name of the package has to be enough for a client to start the desktop version's connection.
+        from voice_broker import desktop
+        raise SystemExit(desktop.main(["mcp"]))
     if not sys.platform.startswith("linux"):
         raise SystemExit("Use voice-desktop serve on this platform.")
     import pwd

@@ -260,7 +260,7 @@ def test_a_window_does_not_promise_what_its_actions_cannot_do():
     plan = core.build_plan(cfg, {"kind": "action", "target": "demo.window",
                                  "command": core.params_command({"minutes": "5", "sessions": "docs"})})
     listed = plan.details.split("WITHOUT a further tap:\n")[1].split("\n")
-    assert listed[0].strip() == "demo.preview" and listed[1].startswith("If one of them can start")
+    assert listed[0].strip() == "demo.preview: Print the session name without starting an agent." and listed[1].startswith("If one of them can start")
     assert "starting a new session" not in plan.details and "ending it" not in plan.details
 
 
@@ -269,5 +269,5 @@ def test_the_desktop_texts_say_that_a_tap_is_enough():
     from voice_broker import desktop_policy
     table = desktop_policy.actions({"codex", "hermes"}, "/x")
     assert [name for name, action in table.items() if action["tier"] == "C"] == ["desktop.verify"]
-    page = (BASE / "voice_broker/ui/app.js").read_text(encoding="utf-8")
+    page = "".join((BASE / "voice_broker/ui" / name).read_text(encoding="utf-8") for name in ("words.js", "app.js"))
     assert "no real action needs your passkey" in page and "sensitive actions" not in page

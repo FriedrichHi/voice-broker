@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from voice_broker import config, workflow
+from voice_broker.problems import Problem, Said, UNCHANGED
 from voice_broker.runner import Result
 from voice_broker.workers import managed_sessions as sessions
 
@@ -20,13 +21,24 @@ from voice_broker.workers import managed_sessions as sessions
 LISTEN = "http://127.0.0.1:8790"  # the only address the phone proxy forwards to
 
 
-def origin(value):
-    if not isinstance(value, str) or not value.startswith("https://"):
-        raise ValueError("Use an HTTPS address like https://phone.example.org")
+NAMES = {"git": "Git", "codex": "Codex", "hermes": "Hermes"}
+
+
+def origin(value, field=""):
+    if not isinstance(value, str) or not value.strip():
+        raise Problem("This address is missing.", "Enter it in full, for example https://phone.example.org.", field=field, kept=UNCHANGED)
+    if not value.startswith("https://"):
+        raise Problem("This address isn't protected.", "It has to start with https://, for example https://phone.example.org.",
+                      field=field, kept=UNCHANGED)
     try:
         return config.phone_origin(value)
     except config.ConfigError as exc:
-        raise ValueError(f"Check the address: {exc}") from None
+        if "loopback" in str(exc):
+            raise Problem("This address leads your phone back to itself.",
+                          "Enter the address under which your phone reaches this computer.", field=field, kept=UNCHANGED) from None
+        raise Problem("This address can't be used.",
+                      "Enter only https:// and the name, for example https://phone.example.org, with nothing after it.",
+                      field=field, kept=UNCHANGED) from None
 
 
 def npm_codex(wrapper, machine):
@@ -56,37 +68,80 @@ def discover(name):
         if wrapper:
             exe = npm_codex(wrapper, platform.machine())
     if not exe or not Path(exe).is_absolute():
-        raise ValueError(f"Cannot locate native {name} on PATH")
+        raise Problem(f"{NAMES.get(name, name)} isn't installed, or Voice Broker can't find it.",
+                      "Install it, then close this page and open Voice Broker again.", field="agents", action="get-" + name,
+                      detail=f"no {name} on PATH", kept=UNCHANGED)
     return str(Path(exe).absolute())
 
 
 def check_tools(tools, agents=None):
     """Check the programs that will be used: Git and the given agents (all configured ones by default)."""
     if not tools.keys() <= {"git", "codex", "hermes"} or "git" not in tools or len(tools) < 2:
-        raise ValueError("Choose Codex or Hermes and provide Git")
+        raise Problem("There is nothing to work with yet.", "Choose Codex or Hermes. Git has to be installed as well.", field="agents", kept=UNCHANGED)
     if agents is not None:
         tools = {name: tools[name] for name in {"git", *agents}}
     for name, location in tools.items():
         path = Path(location)
         if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
-            raise ValueError(f"Check the installed {name} executable")
+            raise Problem(f"{NAMES[name]} is no longer where it was when you set it up.",
+                          f"Install {NAMES[name]} there again" + ("." if name == "git" else ", or switch it off under Agents."), field="agents",
+                          detail=f"{name} missing or not executable", kept=UNCHANGED)
         if os.name == "nt" and (path.suffix.lower() != ".exe" or len(path.drive) != 2):
-            raise ValueError("Use local native executables on Windows")
+            raise Problem(f"The {NAMES[name]} that was found can't be used.",
+                          "Voice Broker needs the .exe version of it on this computer's own drive.", field="agents",
+                          detail=f"{name} is not a local .exe", kept=UNCHANGED)
 
 
-def actions(agents, workspace):
+def folder_words(workspace):
+    """The project folder by its last name, if that can't be read as anything else, for the sentences on the phone."""
+    name = Path(workspace).name
+    return f"the folder “{name}”" if re.fullmatch(r"\w[\w .-]{0,39}", name) else "your project folder"
+
+
+def words(agent, workspace, clear=False):
+    """What the phone says for each command: the title, the sentence, what runs once it is approved, and the
+    description. The exact request always comes with them."""
+    who, where = NAMES[agent], folder_words(workspace)
+    look = "Your assistant can tell you how it is going."
+    stop = (f"Your assistant can tell you whether it did, and how it is going. To stop {who}, ask it to interrupt "
+            "this session. That comes to your phone, too.")
+    return {
+        "list": dict(description=f"List the {who} sessions. They work in {workspace}."),
+        "start": dict(label=f"Start {{name}} ({who})", says=f"Start a {who} session called {{name}} in {where}.",
+                      after=f"The task is waiting for {who}, which should start on it in a moment. {stop}",
+                      description=f"Start a {who} session. It works in {workspace}."),
+        "message": dict(label=f"Message {{target}} ({who})", says=f"Send a message to {{target}}, a {who} session in {where}.",
+                        after=f"The message is waiting for {who}, which should start on it in a moment. {stop}",
+                        description=f"Send a message to a {who} session. It works in {workspace}."),
+        "end": dict(label=f"End {{target}} ({who})", says=f"End {{target}}, a {who} session. If it is still working, it is told to stop."
+                         + (" Its transcript is deleted." if clear else ""),
+                    after=f"The session is told to end. What it changed in the folder stays. {look}",
+                    description=f"End a {who} session{' and delete its transcript' if clear else ''}. It works in {workspace}."),
+        "interrupt": dict(label=f"Interrupt {{target}} ({who})",
+                          says=f"Interrupt {{target}}, a {who} session. It is told to stop what it is doing right now.",
+                          after=f"The session is told to stop. It stays, so you can send it another message later. {look}",
+                          description=f"Interrupt a {who} session. It works in {workspace}."),
+        "answer": dict(description=f"Read the last answer of a {who} session. It works in {workspace}."),
+        "transcript": dict(description=f"Read all of a {who} session. It works in {workspace}."),
+    }
+
+
+def actions(agents, workspace, clear=False):
+    """`clear`: ending a session deletes its transcript."""
     table = {"desktop.status": dict(tier="A", argv=["health"], description="Check the local broker")}
     if not agents:
         return table
     covered = []
     for agent in sorted(agents):
         if agent not in ("codex", "hermes"):
-            raise ValueError("Unknown desktop agent")
+            raise Said("Unknown desktop agent")
+
+        said = words(agent, workspace, clear)
 
         def add(name, tier, cmd, args=(), params=None, resolve=None):
             key = "worker." + name.format(agent)
             action = dict(tier=tier, argv=[agent + "-" + cmd, *args], params=params or {},
-                          description=f"{cmd} {agent} in {workspace}")
+                          **said[cmd])
             if resolve:
                 action["resolve"] = [agent + "-resolve", "{session}", resolve]
             if cmd in ("start", "end", "message"):
@@ -111,12 +166,13 @@ def actions(agents, workspace):
     return table
 
 
-def load(root):
+def load(root, prefs=None):
+    """With `prefs`: whether it would start with these settings."""
     raw = (root / "desktop.json").read_bytes()
     settings = json.loads(raw)
-    prefs = workflow.load(root)
+    prefs = prefs or workflow.load(root)
     if settings.get("format") != 1:
-        raise ValueError("Unrecognized desktop profile")
+        raise Said("Unrecognized desktop profile")
     token = root / "ntfy-token"
     phone = settings.get("phone")
     agents, workspace = set(), ""
@@ -124,24 +180,35 @@ def load(root):
         url, ntfy = origin(phone["approval"]), origin(phone["ntfy"])
         topic = phone["topic"]
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic) or not token.is_file():
-            raise ValueError("Invalid phone settings")
+            raise Said("Invalid phone settings")
         agents = {a for a in settings["tools"] if a != "git" and prefs[a]}
         # An agent that is switched off may be missing without keeping the other one from starting.
         check_tools(settings["tools"], agents)
         repo = Path(settings["workspace"])
         if repo == root or repo in root.parents or root in repo.parents:
-            raise ValueError("Keep the repository separate from the desktop profile")
+            raise Said("Keep the repository separate from the desktop profile")
         sessions.configure(root, repo, {n: p for n, p in settings["tools"].items() if n in agents | {"git"}}, prefs)
-        workspace = sessions.validate_folder(repo.as_posix(), None).as_posix()
+        try:
+            workspace = sessions.validate_folder(repo.as_posix(), None).as_posix()
+        except (OSError, ValueError):
+            raise Problem("Your project folder is no longer there, or doesn't use Git any more.",
+                          "Bring it back to the same place, then start again. For another folder, set up a new profile.",
+                          kept="Your settings are unchanged.", action="again", detail="project folder check failed") from None
         if not workspace.isprintable() or "|" in workspace or len(workspace) > 400:
-            raise ValueError("The repository path cannot be represented safely")
+            raise Said("The repository path cannot be represented safely")
     else:
         url = ntfy = "https://offline.invalid"
         topic = "disabled"
-    table = actions(agents, workspace)
+    table = actions(agents, workspace, prefs["history"] == "clear-on-end")
     if phone:
-        table["desktop.check"] = dict(tier="B", argv=["check"], description="Test a phone tap")
-        table["desktop.verify"] = dict(tier="C", argv=["verify"], description="Test the phone passkey")
+        table["desktop.check"] = dict(
+            tier="B", argv=["check"], description="Test a phone tap", label="Test request",
+            says="This is a test. Approving it does nothing.",
+            after="Your phone reaches this computer. Nothing else happened.")
+        table["desktop.verify"] = dict(
+            tier="C", argv=["verify"], description="Test the phone passkey", label="Test your passkey",
+            says="This is a test of your passkey. Approving it does nothing else.",
+            after="Your passkey works. Nothing else happened.")
     if "worker.window" in table:
         if prefs["ceiling"]:
             table["worker.window"]["max_minutes"] = prefs["ceiling"]

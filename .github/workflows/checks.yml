@@ -34,10 +34,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install ".[test]"
-      - if: runner.os == 'Linux'
-        run: python -m pytest -q
-      - if: runner.os != 'Linux'
-        run: python -m pytest -q tests/test_desktop.py tests/test_dashboard.py tests/test_release.py tests/test_lifecycle.py
+      - run: python -m pytest -q
       - if: runner.os == 'macOS'
         run: bash -n desktop/macOS.command
       - if: runner.os == 'Windows'
