@@ -580,8 +580,9 @@ class Broker:
             if self.stop_flag.exists():
                 closed = list(self._windows)
             else:
+                policy = self.load_config().policy_version      # in force now: a slow request may still hold an older one
                 closed = [w for w, win in self._windows.items()
-                          if win["until"] <= now or win["policy"] != cfg.policy_version]
+                          if win["until"] <= now or win["policy"] != policy]
             for window_id in closed:
                 del self._windows[window_id]
             open_now = list(self._windows.values())
@@ -669,7 +670,9 @@ class Broker:
         This runs unapproved, so a resolve command must only look; it is capped like requests."""
         if self.stop_flag.exists():
             raise RequestError("the kill switch is on")
-        now, instant = time.monotonic(), action.tier == "A"
+        # what an open window may cover runs without asking, so it counts as that
+        instant = action.tier == "A" or any(action.name in win["actions"] for win in self._open_windows(cfg))
+        now = time.monotonic()
         with self._admit:       # counted apart, like the requests themselves
             recent = self._resolves[instant] = [t for t in self._resolves[instant] if now - t < HOUR_SECONDS]
             if len(recent) >= (cfg.max_instant_per_hour if instant else cfg.max_per_hour):
@@ -724,6 +727,11 @@ class Broker:
         cancelled = self.store.cancel_outdated(cfg.policy_version)
         if cancelled:
             self._safe_audit("cancelled", count=cancelled, reason="the settings changed while they were waiting")
+
+    def drop_outdated_now(self) -> None:
+        """For the reminders, which look all the time: going back to earlier settings revives nothing."""
+        with self._admit:
+            self.drop_outdated(self.load_config())
 
     def _record(self, cfg: Config, plan: Plan, requester: str, now: float, idem: str | None) -> dict[str, Any]:
         rec = {"id": uuid.uuid4().hex, "kind": plan.kind, "target": plan.target, "command": plan.command,
@@ -980,9 +988,13 @@ class Broker:
     def _execute_approved(self, cfg: Config, plan: Plan, approval_id: str) -> None:
         if not self.store.transition(approval_id, st.APPROVED, st.RUNNING):
             return
-        if self.load_config().policy_version != cfg.policy_version:
+        try:
+            same = self.load_config().policy_version == cfg.policy_version
+        except Exception:  # noqa: BLE001 (a settings file that can't be read allows nothing)
+            same = False
+        if not same:
             self.store.finish(approval_id, st.CANCELLED, {"reason": "the settings changed before this could run"})
-            self.audit.write("cancelled", id=approval_id, reason="settings changed before it ran")
+            self._safe_audit("cancelled", id=approval_id, reason="settings changed before it ran")
             return
         self._execute(cfg, plan, approval_id)
 

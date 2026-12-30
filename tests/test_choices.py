@@ -286,7 +286,7 @@ class Desk:
                 desk.sent.append((approval["id"], token))
                 return "title"
 
-            def nudge(self, title, text, priority):
+            def nudge(self, title, text, priority=5):
                 desk.nudges.append(title)
 
             urgent = nudge
@@ -366,3 +366,70 @@ def test_look_ups_for_what_runs_at_once_leave_the_others_their_places(tmp_path):
     for _ in range(limit + 1):
         assert desk.ask("demo.free", session="docs")["state"] != "refused"
     assert desk.ask("demo.look", session="docs")["state"] == "pending"
+
+
+def test_a_settings_file_that_breaks_leaves_no_approved_command_hanging(tmp_path):
+    desk = Desk(tmp_path)
+    asked = desk.ask()
+    desk.broker.store.transition(asked["id"], "pending", "approved")
+    cfg = desk.load()
+    plan = core.build_plan(cfg, dict(kind="action", target="demo.preview", command=core.params_command({"name": "docs"})))
+    desk.broker.load_config = lambda: tomllib.loads("not = = toml")
+    desk.broker._execute_approved(cfg, plan, asked["id"])
+    assert desk.broker.store.get(asked["id"])["state"] == "cancelled" and desk.ran == []
+
+
+def test_going_back_to_earlier_settings_revives_no_request(tmp_path):
+    from voice_broker.escalate import Escalator
+    desk = Desk(tmp_path)
+    desk.ask()
+    escalator = Escalator(desk.load, desk.broker.store, desk.broker.notifier, desk.broker.audit, desk.broker.stop_flag,
+                          drop_outdated=desk.broker.drop_outdated_now)
+    desk.version = "two"
+    escalator.tick()
+    desk.version = "one"
+    assert not desk.broker.decide(*desk.sent[0], "approve")["ok"] and desk.ran == []
+
+
+def window(desk, *actions, policy=None):
+    desk.broker._windows["w"] = {"id": "w", "stop": "s", "actions": actions, "sessions": (), "until": desk.broker.clock() + 600,
+                                 "policy": policy or desk.version, "used": 0}
+
+
+def test_a_request_of_older_settings_closes_no_window_of_the_new_ones(tmp_path):
+    desk = Desk(tmp_path)
+    older = desk.load()
+    desk.version = "two"
+    window(desk, "demo.preview")
+    assert [w["id"] for w in desk.broker._open_windows(older)] == ["w"]
+    desk.version = "three"
+    assert desk.broker._open_windows(older) == []
+
+
+def test_look_ups_for_what_a_window_covers_leave_the_others_their_places(tmp_path):
+    desk = Desk(tmp_path)
+    window(desk, "demo.look")
+    for _ in range(desk.load().max_per_hour + 1):
+        assert desk.broker._resolve(desk.load(), desk.load().actions["demo.look"], {"session": "docs"}) == "found docs"
+    desk.broker._windows.clear()
+    assert desk.ask("demo.look", session="docs")["state"] == "pending"
+
+
+def test_settings_that_cannot_be_read_for_a_moment_use_up_no_alert(tmp_path):
+    import dataclasses
+    from voice_broker.escalate import Escalator
+    desk, reads = Desk(tmp_path), []
+
+    def load():
+        reads.append(1)
+        if len(reads) == 2:
+            raise OSError("busy")
+        cfg = desk.load()
+        return dataclasses.replace(cfg, nudge=dataclasses.replace(cfg.nudge, enabled=False),
+                                   escalation=dataclasses.replace(cfg.escalation, after_minutes=(1,)))
+    desk.ask()
+    escalator = Escalator(load, desk.broker.store, desk.broker.notifier, desk.broker.audit, desk.broker.stop_flag,
+                          clock=lambda: desk.broker.clock() + 70)
+    with pytest.raises(OSError):
+        escalator.tick()
+    assert desk.nudges == [] and escalator.tick()["kind"] == "alert" and len(desk.nudges) == 1

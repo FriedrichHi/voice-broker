@@ -276,7 +276,7 @@ def start_escalator(broker: Broker) -> threading.Event:
     """Approvals left waiting are announced again (escalate.py); the thread ends with the broker."""
     stop = threading.Event()
     escalator = Escalator(broker.load_config, broker.store, broker.notifier, broker.audit,
-                          broker.stop_flag)
+                          broker.stop_flag, drop_outdated=broker.drop_outdated_now)
     threading.Thread(target=escalator.run_forever, args=(stop,), daemon=True, name="escalator").start()
     return stop
 

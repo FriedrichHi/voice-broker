@@ -60,7 +60,9 @@ NUDGE_SLACK_SECONDS = 1.0
 class Escalator:
     def __init__(self, load_config: Callable[[], Config], store: st.Store, notifier: Any,
                  audit: Audit, stop_flag: Any, clock: Callable[[], float] = time.time,
-                 local_minutes: Callable[[float], int] | None = None) -> None:
+                 local_minutes: Callable[[float], int] | None = None,
+                 drop_outdated: Callable[[], None] | None = None) -> None:
+        self.drop_outdated = drop_outdated
         self.load_config, self.store, self.notifier = load_config, store, notifier
         self.audit, self.stop_flag, self.clock = audit, stop_flag, clock
         self.local_minutes = local_minutes or _local_minutes
@@ -88,6 +90,8 @@ class Escalator:
     def tick(self) -> dict[str, Any] | None:
         """Send one alert, or else the nudges, that are due; answer what was sent (for tests and
         the audit)."""
+        if self.drop_outdated is not None:
+            self.drop_outdated()
         cfg = self.load_config()
         now = self.clock()
         waiting = self.store.waiting(now, cfg.policy_version)
@@ -129,6 +133,8 @@ class Escalator:
             if all(r["expires"] - (free_at + TICK_SECONDS) >= MIN_LEFT_SECONDS for r in due):
                 self._held.update({r["id"]: reached[r["id"]] for r in due})
                 return None
+        if self.load_config().policy_version != cfg.policy_version:
+            return None                             # nobody can approve these any more
         stage = max(reached[r["id"]] for r in due)
         for r in waiting:
             # Listed now, so it counts as announced, as far as this alert's stage goes, but never
@@ -140,8 +146,6 @@ class Escalator:
         # the last reminder: nothing listed will be announced again (those about to expire won't be)
         last = all(self._announced[r["id"]] >= len(esc.after_minutes) or r["expires"] - now < MIN_LEFT_SECONDS
                    for r in waiting)
-        if self.load_config().policy_version != cfg.policy_version:
-            return None                             # nobody can approve these any more
         title, text = summary(waiting, now, last, cfg)
         sent = {"ntfy": self._ntfy(title, text)}
         for r in waiting:                           # the alert covers every request it lists
