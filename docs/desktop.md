@@ -122,7 +122,7 @@ To uninstall, stop the broker, remove automatic startup and remove the two clien
 
 ## When winget says that it failed
 
-This is for the Windows installer, which isn't offered for download yet. When it can't go on, `winget` only shows a number.
+This is for the Windows installer, which isn't offered for download yet. When it can't go on, `winget` shows a number, a short reason and a link to this page.
 
 | Number | What happened | What to do |
 | --- | --- | --- |
@@ -131,7 +131,7 @@ This is for the Windows installer, which isn't offered for download yet. When it
 
 If it fails again, download the installer from the release page and open it: it says in words what is in the way. If Voice Broker doesn't open afterwards, restart the computer and run the installer once more. It then puts the good version back in its place.
 
-Before it stops, the installer may already have closed the settings page and the connections of your assistants, so restart those. It starts a Voice Broker that ran again. Open it to make sure. Your settings and records stay in every case.
+Before it stops, the installer may already have closed the settings page and the connections of your assistants, so restart those. If Voice Broker ran, it is normally started again. Open it to make sure, and start it there if it is off. Your settings and records stay in every case.
 
 `winget` refuses in a terminal that runs as administrator. Voice Broker doesn't run that way, so after an update it would stay off. Use an ordinary terminal.
 

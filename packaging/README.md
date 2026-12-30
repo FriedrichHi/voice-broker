@@ -18,9 +18,9 @@ Nothing here has been submitted anywhere, and there is no release yet.
 
 ## A release, in this order
 
-With `0.1.0a7` as the example. Nothing is public before step 5.
+With `0.1.0a7` as the example. Step 2 makes the tag public, and step 3 files that people signed in to GitHub can download. The release itself begins with step 5.
 
-1. On `main`, reviewed: the version in `pyproject.toml` and `mcp/server.json`, the date in `CHANGELOG.md`, and the sentences that say there is no release or no download yet (`grep -rn "yet" README.md docs packaging`). The README says how to install from PyPI: `uv tool install --python 3.13 voice-broker` (without the number, uv may take a Python that is too old for macOS and Windows), then `voice-desktop open`.
+1. On `main`, reviewed: the version in `pyproject.toml` and `mcp/server.json`, the date in `CHANGELOG.md`, and the sentences that say there is no release or no download yet (`grep -rn "yet" README.md CHANGELOG.md docs packaging`). The README says how to install from PyPI: `uv tool install --python 3.13 voice-broker` (without the number, uv may take a Python that is too old for macOS and Windows), then `voice-desktop open`.
 2. The tag, on exactly that commit: `git tag v0.1.0a7 COMMIT`, then `git push origin v0.1.0a7`. It starts nothing by itself.
 3. Both workflows, on the tag: `gh workflow run windows-installer.yml --ref v0.1.0a7` and `gh workflow run publish-pypi.yml --ref v0.1.0a7`. The second one builds and checks the package, then waits for the approval. Look whether both runs show the commit of the tag.
 4. Download the installer from its run, and note the checksum that the run shows. Try it on a real Windows computer: install, connect a phone, one session, update, remove.
@@ -29,7 +29,7 @@ With `0.1.0a7` as the example. Nothing is public before step 5.
 7. The MCP registry, with its own program: `mcp-publisher login github`, then `mcp-publisher publish` in `mcp/`.
 8. winget, as below.
 
-If something goes wrong after step 2, the tag stays, and the next try gets the next number.
+If something goes wrong after step 2, the tag stays, and the next try gets the next number. First cancel a publishing run that still waits for the approval, or the next one waits behind it.
 
 ## winget
 

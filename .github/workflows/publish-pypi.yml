@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: startsWith(github.ref, 'refs/tags/v') && github.triggering_actor == github.repository_owner
+    if: startsWith(github.ref, 'refs/tags/v') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -57,6 +57,8 @@ jobs:
 
   publish:
     needs: build
+    # Again, because a failed job can be started again without the one before it.
+    if: startsWith(github.ref, 'refs/tags/v') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
