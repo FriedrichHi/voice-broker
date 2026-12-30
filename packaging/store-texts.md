@@ -28,7 +28,7 @@ Says what the program does today. Read it again before each release.
 - Privacy page: https://github.com/FriedrichHi/voice-broker/blob/main/PRIVACY.md
 - Does the maker collect data? No. The maker runs no server and no account.
 - Does it send data to others? Yes, to what the user connects: the assistant, their ntfy server, the private web address of the approval page, and the coding agent with the company behind it. ntfy may use Google's, Apple's or ntfy.sh's services to deliver. Codex' own usage reports are switched off for the sessions Voice Broker starts or continues.
-- Does it store personal information? Yes, on the computer and not encrypted by the program: settings with folders and addresses, the access token, the public part of passkeys, requests with their results, decisions with the network address they came from, and the questions and answers of coding sessions.
+- Does it store personal information? Yes, on the computer. On Windows, Windows encrypts the access token for the user's account. The rest isn't encrypted by the program: settings with folders and addresses, the public part of passkeys, requests with their results, decisions with the network address they came from, and the questions and answers of coding sessions.
 
 ## Age rating answers
 

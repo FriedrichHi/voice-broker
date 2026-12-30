@@ -12,7 +12,7 @@ import urllib.error
 
 import pytest
 
-from voice_broker import core, dashboard, desktop, desktop_ipc, desktop_policy, preview, workflow
+from voice_broker import core, dashboard, desktop, desktop_ipc, desktop_policy, preview, sealed, workflow
 from voice_broker.workers import managed_sessions as sessions
 
 
@@ -189,7 +189,8 @@ def test_pair_and_enforce(panel, monkeypatch):
     data = panel.act(confirm)
     assert data["agents"] == ["codex", "hermes"]
     assert "dummy-test-only" not in json.dumps(data)
-    assert (panel.root / "ntfy-token").read_text() == "dummy-test-only"
+    assert sealed.read(panel.root / "ntfy-token") == "dummy-test-only"
+    assert ("dummy-test-only" in (panel.root / "ntfy-token").read_text()) == (os.name != "nt")
     if os.name != "nt":
         assert (panel.root / "ntfy-token").stat().st_mode & 0o077 == 0
     with pytest.raises(ValueError):

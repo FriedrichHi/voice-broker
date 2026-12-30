@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Protocol
 
-from voice_broker import plain
+from voice_broker import plain, sealed
 
 NTFY_TIMEOUT_SECONDS = 10
 HIGH_PRIORITY = 4
@@ -91,7 +91,7 @@ class NtfyNotifier:
     def _post(self, payload: dict[str, Any]) -> None:
         req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), method="POST")
         req.add_header("Content-Type", "application/json")
-        req.add_header("Authorization", f"Bearer {self.token_file.read_text().strip()}")
+        req.add_header("Authorization", f"Bearer {sealed.read(self.token_file)}")
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=NTFY_TIMEOUT_SECONDS) as resp:  # noqa: S310 (fixed URL from config)
             if resp.status >= 300:
                 raise OSError(f"ntfy answered {resp.status}")
@@ -102,7 +102,7 @@ def send_link(notifier: "NtfyNotifier", title: str, text: str, label: str, url: 
                        "actions": [{"action": "view", "label": label, "url": url, "clear": True}]}).encode()
     req = urllib.request.Request(notifier.url, data=body, method="POST")
     req.add_header("Content-Type", "application/json")
-    req.add_header("Authorization", f"Bearer {notifier.token_file.read_text().strip()}")
+    req.add_header("Authorization", f"Bearer {sealed.read(notifier.token_file)}")
     with urllib.request.build_opener(_NoRedirect).open(req, timeout=NTFY_TIMEOUT_SECONDS) as resp:  # noqa: S310 (fixed URL from config)
         if resp.status >= 300:
             raise OSError(f"ntfy answered {resp.status}")

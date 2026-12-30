@@ -14,7 +14,9 @@ The first part is about the desktop version, the one with the settings page. [Th
 - `inbox.db`: how assistants and Voice Broker pass messages to each other. A message is normally deleted as soon as it is answered. What is left goes a little later, or at the next start.
 - `broker.log`: what the program said since its last start. It can contain folder names.
 
-None of this is encrypted by the program. On Windows it is in `%LOCALAPPDATA%\VoiceBroker`, on a Mac in `Library/Application Support/VoiceBroker` and on a Linux desktop in `.local/share/voice-broker-desktop`, both in your home folder, unless you started it with another folder (`--profile`). Removing the program leaves this folder where it is. The agents and the companies behind them may keep records of their own.
+On Windows, Windows encrypts the access token for your user account. A copy of the file alone doesn't reveal it, but programs that run under your account can still have Windows open it. A token that an earlier version saved is encrypted the next time Voice Broker starts. Backups from before that still have it readable.
+
+Nothing else here is encrypted by the program, and on a Mac and on Linux the token isn't either. On Windows all of it is in `%LOCALAPPDATA%\VoiceBroker`, on a Mac in `Library/Application Support/VoiceBroker` and on a Linux desktop in `.local/share/voice-broker-desktop`, both in your home folder, unless you started it with another folder (`--profile`). Removing the program leaves this folder where it is. The agents and the companies behind them may keep records of their own.
 
 A few things are elsewhere. If you let it start with the computer, there is an entry for that in your user account, which goes when you switch it off or when the Windows installer removes the program. Installing can leave a log with folder names: the Windows installer's is in your folder for temporary files, and the one from the source code is `install.log` in the folder of the program.
 

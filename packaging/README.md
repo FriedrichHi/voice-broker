@@ -44,6 +44,6 @@ What the entry says and why:
 - winget doesn't install it from a terminal that runs as administrator. The installer alone would, but Voice Broker doesn't run that way, so after an update it would stay off.
 - [Two numbers](../docs/desktop.md#when-winget-says-that-it-failed) with which the installer says no.
 
-**To decide before it is sent:** winget's [rule 1.5.4](https://learn.microsoft.com/en-us/windows/package-manager/package/windows-package-manager-policies) says that a program that stores personal information must do so "securely, by using modern cryptography methods". The access token and the records are plain files in the user's own folder today. Suggestion: first let Windows encrypt the access token for the user's account (DPAPI, which needs no new package). The records stay readable for their owner, and [PRIVACY.md](../PRIVACY.md) says so.
+**To decide before it is sent:** winget's [rule 1.5.4](https://learn.microsoft.com/en-us/windows/package-manager/package/windows-package-manager-policies) says that a program that stores personal information must do so "securely, by using modern cryptography methods". Windows encrypts the access token for the user's account (DPAPI). The records, such as requests and conversations, are plain files in the user's own folder, and [PRIVACY.md](../PRIVACY.md) says so. Whether that is enough is for winget's reviewers to say.
 
 The entries were checked on 30 December 2026 against the schemas of winget 1.28 and of the MCP registry (2025-12-11). winget itself hasn't seen them.

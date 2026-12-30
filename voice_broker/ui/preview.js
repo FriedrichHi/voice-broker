@@ -19,6 +19,7 @@ window.previewCall = async (op, b) => {
     return {
       autostart: d.autostart || "off",
       port: "8790",
+      token: d.platform === "win32",
       places: [
         ["settings", "VoiceBroker", null],
         ["requests", "VoiceBroker/broker.db", 45056],

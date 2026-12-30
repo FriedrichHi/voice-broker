@@ -93,11 +93,16 @@ def load(root):
 
 
 def save_private(path, data):
+    write_private(path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def write_private(path, text):
+    """The old file stays until the new one is complete."""
     temporary = path.with_name("." + secrets.token_hex(16) + ".tmp")
     fd = os.open(temporary, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
-            json.dump(data, file, ensure_ascii=False, indent=2)
+            file.write(text)
             file.flush()
             os.fsync(file.fileno())
         temporary.replace(path)

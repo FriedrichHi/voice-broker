@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from voice_broker import desktop_ipc as ipc, desktop_policy as policy, workflow
+from voice_broker import desktop_ipc as ipc, desktop_policy as policy, sealed, workflow
 from voice_broker.audit import Audit
 from voice_broker.core import Broker
 from voice_broker.notify import NtfyNotifier, send_link
@@ -104,6 +104,12 @@ def configure(root, args, *, token=None, tools=None):
             token = getpass("Private ntfy publish token (input hidden): ").strip()
         if not token or not token.isascii() or not token.isprintable():
             raise Said("Invalid publisher token")
+        try:
+            token = sealed.closed(token)
+        except OSError as exc:
+            raise Problem("Windows couldn't encrypt the access token.",
+                          "Set it up once more. If that doesn't help, sign out of Windows and in again first.",
+                          kept="Nothing was saved.", action="cancel", detail=type(exc).__name__) from None
         settings = root / "desktop.json"
         pending = root / "profile.new"
         secret = root / "ntfy-token"
@@ -168,6 +174,19 @@ def quiet(log):
             sys.stderr, threading.excepthook = before, hook
 
 
+def protect_token(cfg, log):
+    """Before the first message goes out. Without the token no request reaches the phone, so the start fails then."""
+    try:
+        done = sealed.renew(cfg.ntfy_token_file)
+        sealed.read(cfg.ntfy_token_file)
+    except OSError as exc:
+        raise Problem("The access token for your phone messages can't be read any more.",
+                      "Make a new one on your ntfy server and save it, and nothing else, in the file ntfy-token in the settings "
+                      "folder. Then start again.", kept="Your settings are unchanged.", detail=type(exc).__name__) from None
+    if not done:
+        print("Windows couldn't encrypt the access token this time. It works as before, and the next start tries again.", file=log)
+
+
 def phone_services(cfg, root):
     notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url)
     keys = Passkeys(root / "passkeys.db", cfg.rp_id, cfg.passkey_url) if cfg.rp_id else None
@@ -185,6 +204,7 @@ def serve(root):
         settings = json.loads((root / "desktop.json").read_bytes())
         if cfg.rp_id:
             require_standard_user()
+            protect_token(cfg, log)
         if "path" in settings:
             os.environ["PATH"] = os.pathsep.join(settings["path"])
         notifier, keys = phone_services(cfg, root)
