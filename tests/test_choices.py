@@ -127,7 +127,7 @@ def test_every_new_setting_reaches_the_broker(panel, tmp_path, monkeypatch):
     assert cfg.actions["worker.start_codex_session"].tier == "A" and cfg.actions["worker.read_codex_answer"].tier == "B"
     assert (cfg.max_pending, cfg.max_per_window, cfg.request_priority, cfg.nudge.priority) == (1, 10, 2, 3)
     assert cfg.policy_version != policy.load(panel.root, workflow.DEFAULTS).policy_version      # so windows and waiting requests end
-    line = sessions.line(dict(agent="codex", name="docs", gen="0" * 16, thread="-", folder=str(repo)))
+    line = sessions.line(dict(agent="codex", name="docs", gen="0" * 16, thread="-", folder=repo.as_posix()))
     plan = core.build_plan(cfg, dict(kind="action", target="worker.read_codex_answer",
                                      command=core.params_command(dict(session="docs", part="1", resolved=line))))
     assert plan.tier == "B" and "docs" in plan.label and "part 1" in plan.says and "worker." not in plan.label and plan.argv[1] == line
@@ -433,3 +433,45 @@ def test_settings_that_cannot_be_read_for_a_moment_use_up_no_alert(tmp_path):
     with pytest.raises(OSError):
         escalator.tick()
     assert desk.nudges == [] and escalator.tick()["kind"] == "alert" and len(desk.nudges) == 1
+
+
+def test_a_policy_file_put_back_is_not_the_one_from_before(tmp_path):
+    path = tmp_path / "broker.toml"
+    path.write_text(EXAMPLE, encoding="utf-8")
+    first = config.load(path).policy_version
+    assert config.load(path).policy_version == first                # reading it changes nothing
+    kept = tmp_path / "kept.toml"
+    path.rename(kept)
+    path.write_text(EXAMPLE.replace("max_pending = 3", "max_pending = 2"), encoding="utf-8")
+    second = config.load(path).policy_version
+    path.unlink()
+    path.write_text(EXAMPLE, encoding="utf-8")
+    assert len({first, second, config.load(path).policy_version}) == 3
+
+
+def test_a_window_that_ends_while_the_settings_are_read_is_over(tmp_path):
+    desk = Desk(tmp_path)
+    window(desk, "demo.preview")
+    now, load = [desk.broker.clock()], desk.load
+    desk.broker.clock = lambda: now[0]
+
+    def slow():
+        now[0] += 700
+        return load()
+    desk.broker.load_config = slow
+    assert desk.broker._open_windows(load()) == []
+
+
+def test_settings_that_break_cancel_what_a_window_let_in(tmp_path):
+    desk = Desk(tmp_path)
+    window(desk, "demo.preview")
+    desk.broker.load_config = lambda: tomllib.loads("not = = toml")
+    assert desk.broker._window_still_open("w") is False
+
+
+def test_a_used_up_window_takes_no_look_ups_from_the_instant_ones(tmp_path):
+    desk = Desk(tmp_path)
+    window(desk, "demo.look")
+    desk.broker._windows["w"]["used"] = desk.load().max_per_window
+    desk.broker._resolve(desk.load(), desk.load().actions["demo.look"], {"session": "docs"})
+    assert (len(desk.broker._resolves[True]), len(desk.broker._resolves[False])) == (0, 1)

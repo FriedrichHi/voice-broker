@@ -2,7 +2,7 @@
 
 You only need this for the Linux service. The desktop version on Windows, macOS and Linux has a [settings page](setup-ui.md) and a built-in list of actions, and doesn't read this file.
 
-The policy is one TOML file. An action that isn't in it doesn't exist for the assistant. The broker reads the file again for every request. Changing it closes all windows and voids every request that still waits. Settings of the notification itself need a restart.
+The policy is one TOML file. An action that isn't in it doesn't exist for the assistant. The broker reads the file again for every request. Changing it closes all windows and voids every request that still waits, also if you change it back. Settings of the notification itself need a restart.
 
 Start from [examples/broker.toml](../examples/broker.toml). For coding sessions there is [examples/worker.toml](../examples/worker.toml).
 

@@ -1,10 +1,11 @@
-"""Broker settings from a root-owned TOML file. The file's hash is the policy version: an
+"""Broker settings from a root-owned TOML file. Its content and when it was written are the policy version: an
 approval given under one version is never executed under another."""
 
 from __future__ import annotations
 
 import hashlib
 import ipaddress
+import os
 import re
 import tomllib
 from collections.abc import Mapping
@@ -194,8 +195,11 @@ class Config:
 
 
 def load(path: Path) -> Config:
-    raw = path.read_bytes()
-    return parse(tomllib.loads(raw.decode()), hashlib.sha256(raw).hexdigest()[:16])
+    with path.open("rb") as file:
+        raw, written = file.read(), os.fstat(file.fileno())
+    # When it was written counts as well: a file put back to what it was revives no request and no window.
+    version = hashlib.sha256(raw + f"|{written.st_ino}|{written.st_ctime_ns}".encode()).hexdigest()[:16]
+    return parse(tomllib.loads(raw.decode()), version)
 
 
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"

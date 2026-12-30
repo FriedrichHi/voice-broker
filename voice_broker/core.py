@@ -575,12 +575,12 @@ class Broker:
     def _open_windows(self, cfg: Config) -> list[dict[str, Any]]:
         """The windows that are open right now. The kill switch closes every window for good (taking
         the flag away again does not bring one back); so do its end and a change of the settings."""
-        now = self.clock()
         with self._admit:
             if self.stop_flag.exists():
                 closed = list(self._windows)
             else:
                 policy = self.load_config().policy_version      # in force now: a slow request may still hold an older one
+                now = self.clock()                              # after that, because it takes a moment
                 closed = [w for w, win in self._windows.items()
                           if win["until"] <= now or win["policy"] != policy]
             for window_id in closed:
@@ -612,7 +612,10 @@ class Broker:
         """The last check before a windowed command starts. The look at the windows is made under
         the same lock that Stop takes, so Stop either comes first (and the command is cancelled) or
         comes after this command was let through."""
-        return any(win["id"] == window_id for win in self._open_windows(self.load_config()))
+        try:
+            return any(win["id"] == window_id for win in self._open_windows(self.load_config()))
+        except Exception:  # noqa: BLE001 (settings that can't be read allow nothing)
+            return False
 
     def _open_window(self, cfg: Config, plan: Plan, approval_id: str) -> None:
         opens = plan.opens
@@ -671,7 +674,8 @@ class Broker:
         if self.stop_flag.exists():
             raise RequestError("the kill switch is on")
         # what an open window may cover runs without asking, so it counts as that
-        instant = action.tier == "A" or any(action.name in win["actions"] for win in self._open_windows(cfg))
+        instant = action.tier == "A" or any(
+            action.name in win["actions"] and win["used"] < cfg.max_per_window for win in self._open_windows(cfg))
         now = time.monotonic()
         with self._admit:       # counted apart, like the requests themselves
             recent = self._resolves[instant] = [t for t in self._resolves[instant] if now - t < HOUR_SECONDS]
