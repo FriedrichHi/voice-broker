@@ -14,6 +14,14 @@
       "identifier": "voice-broker",
       "version": "0.1.0a7",
       "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--python",
+          "value": "3.13",
+          "description": "Windows and macOS need at least this version"
+        }
+      ],
       "transport": {
         "type": "stdio"
       },

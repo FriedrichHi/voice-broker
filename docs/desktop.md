@@ -122,14 +122,18 @@ To uninstall, stop the broker, remove automatic startup and remove the two clien
 
 ## When winget says that it failed
 
-This is for the Windows installer, which isn't offered for download yet. It changes nothing while something of Voice Broker is in use, and `winget` only shows a number for that.
+This is for the Windows installer, which isn't offered for download yet. When it can't go on, `winget` only shows a number.
 
 | Number | What happened | What to do |
 | --- | --- | --- |
-| 7 | It stopped before it installed anything. Mostly an agent is working, or an assistant such as Codex or Hermes is still connected. A newer version, or other files in its folder, also stop it. | Let agents finish and close the assistants. Then try again. |
-| 9 | The new version was damaged or could not take its place. The version from before is normally back. A first installation is taken away again. | Look at what your virus scanner says and close the assistants. Then try again. |
+| 7 | It stopped before it installed anything. Nearly always an agent is working or something of Voice Broker is still running. Rarely it is a newer version, an installation in another folder, or other files in its folder. | Let agents finish and close Codex, Hermes and other assistants. Then try again. |
+| 9 | The new version was damaged or could not take its place. Normally the version from before is back, or, the first time, nothing is left. | Look at what your virus scanner says and close the assistants. Then try again. |
 
-If it still fails, download the installer from the release page and open it: it says in words what is in the way. Your settings and records stay in every case. `winget` also refuses in a terminal that runs as administrator, because Voice Broker belongs to one person and doesn't run that way. Use an ordinary one.
+If it fails again, download the installer from the release page and open it: it says in words what is in the way. If Voice Broker doesn't open afterwards, restart the computer and run the installer once more. It then puts the good version back in its place.
+
+Before it stops, the installer may already have closed the settings page and the connections of your assistants, so restart those. It starts a Voice Broker that ran again. Open it to make sure. Your settings and records stay in every case.
+
+`winget` refuses in a terminal that runs as administrator. Voice Broker doesn't run that way, so after an update it would stay off. Use an ordinary terminal.
 
 ## Validation scope
 

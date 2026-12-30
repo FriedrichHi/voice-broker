@@ -1,6 +1,6 @@
 name: Publish to PyPI
 # Never runs by itself. Somebody starts it by hand on a version tag, and the environment "pypi" can
-# ask for one more approval. PyPI trusts this file directly, so no password or token is stored.
+# ask for one more approval. Only the owner's own start counts. PyPI trusts this file directly, so no password or token is stored.
 on:
   workflow_dispatch:
 permissions:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

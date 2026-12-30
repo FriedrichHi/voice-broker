@@ -11,15 +11,15 @@ Says what the program does today. Read it again before each release.
 
 **Long:**
 
-> **You need** the command-line version of Codex or Hermes, installed and signed in (Hermes with access to OpenAI's Codex), Git and a project folder that is a normal Git checkout, the ntfy app on your phone, an ntfy server of your own with a login, and a second private web address (HTTPS) that your phone can open. The agents may cost money at their makers.
+> **You need** the command-line version of Codex or Hermes, installed as a normal program and signed in (Hermes with access to OpenAI's Codex), Git and a project folder that is a normal Git checkout, the ntfy app on your phone, an ntfy server of your own with a login, and a second private web address (HTTPS) that your phone can open. The agents may cost money at their makers.
 >
 > Voice Broker sits between an AI assistant and your own computer. The assistant can ask for things from a fixed list. Reading runs at once. Starting, messaging or ending a coding session waits for a tap on your phone, unless a window you opened covers it. Interrupting always waits for a tap. The program that decides is separate, and the assistant has no button for approving its own request.
 >
-> - Approve each step on your phone, or open a window with one tap: for up to two hours and at most 60 actions, for all sessions or for the names you give. A name counts for both agents, also when it is used again.
-> - For each action that a window covers, a notice goes to your phone, with a button that closes the window. The action doesn't wait until you have seen it. Reading, and what an agent does by itself within its task, is not shown.
-> - See the last 12 requests and how they ended.
+> - Approve each request on your phone, or open a window with one tap: for up to two hours and at most 60 actions, for all sessions or for the names you give. A name counts for both agents, also when it is used again.
+> - For each action that a window covers, a notice goes to your phone, with a button that closes the window. The action doesn't wait until you have seen it. For reading there is no notice, and none for what an agent does by itself within its task.
+> - See the last 12 requests and what became of them.
 >
-> This is an experimental preview for one person and their own computers. It has had automated tests and code reviews, but no independent security audit. In the desktop version a tap is enough for every real action; the passkey is only tested. On Windows and macOS it does not protect you from a malicious program running under your own account.
+> This is an experimental preview for one person and their own computers. It has had automated tests and code reviews, but no independent security audit. In the desktop version a tap is enough for every real action; the passkey is only tested. It does not protect you from a malicious program running under your own account.
 
 **Keywords:** AI agent, approval, Codex, Hermes, MCP, ntfy, passkey
 
@@ -28,7 +28,7 @@ Says what the program does today. Read it again before each release.
 - Privacy page: https://github.com/FriedrichHi/voice-broker/blob/main/PRIVACY.md
 - Does the maker collect data? No. The maker runs no server and no account.
 - Does it send data to others? Yes, to what the user connects: the assistant, their ntfy server, the private web address of the approval page, and the coding agent with the company behind it. ntfy may use Google's, Apple's or ntfy.sh's services to deliver. Codex' own usage reports are switched off for the sessions Voice Broker starts or continues.
-- Does it store personal information? Yes, on the computer and not encrypted by the program: requests, decisions with the network address they came from, questions and answers.
+- Does it store personal information? Yes, on the computer and not encrypted by the program: settings with folders and addresses, the access token, the public part of passkeys, requests with their results, decisions with the network address they came from, and the questions and answers of coding sessions.
 
 ## Age rating answers
 
@@ -42,6 +42,6 @@ The program can be tried without a phone, an agent or an account. Open "Voice Br
 & "$env:LOCALAPPDATA\Programs\Voice Broker\program\python\python.exe" -I -m voice_broker.demo
 ```
 
-It has to be an ordinary PowerShell window. Voice Broker doesn't run as administrator.
+Don't open Voice Broker as administrator: it doesn't run that way.
 
 **Microsoft Store, if it ever goes there:** a full-trust MSIX package needs the permission `runFullTrust`. Reason to give: it is a normal desktop program that starts the coding agents the user has installed, and works in the folder the user has chosen. What the program depends on has to stand at the beginning of the description (policy 10.2.4). The list there is for an installer that brings its own Python.

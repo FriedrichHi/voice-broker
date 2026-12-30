@@ -13,7 +13,7 @@ License: GPL-3.0-or-later
 LicenseUrl: https://github.com/FriedrichHi/voice-broker/blob/main/LICENSE
 ShortDescription: Approve on your phone what an AI assistant may do on your computer.
 Description: |-
-  You need: the command-line version of Codex or Hermes, installed and signed in (Hermes with access to OpenAI's Codex), Git and a project folder that is a normal Git checkout, the ntfy app on your phone, an ntfy server of your own with a login, and a second private web address (HTTPS) that your phone can open. Without them you can only try it out. The agents may cost money at their makers.
+  You need: the command-line version of Codex or Hermes, installed as a normal program and signed in (Hermes with access to OpenAI's Codex), Git and a project folder that is a normal Git checkout, the ntfy app on your phone, an ntfy server of your own with a login, and a second private web address (HTTPS) that your phone can open. Without them you can only try it out. The agents may cost money at their makers.
   Voice Broker sits between an AI assistant and your own computer. The assistant can ask for things from a fixed list. Reading runs at once. Starting, messaging or ending a coding session waits for a tap on your phone, unless a window you opened covers it. Interrupting always waits for a tap. The program that decides is separate, and the assistant has no button for approving its own request.
   This is an experimental preview for one person and their own computers. It has had automated tests and code reviews, but no independent security audit.
 Moniker: voice-broker

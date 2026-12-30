@@ -95,7 +95,7 @@ Then choose one:
 | | Linux | Windows | macOS |
 | --- | --- | --- | --- |
 | Automated tests | pass | pass on GitHub's machine | pass on GitHub's machine |
-| Installer | not needed | install, update and remove pass on GitHub's machine. Not offered for download yet | only its syntax was checked |
+| Installer | not needed | installing, going over the same version and removing pass on GitHub's machine. Not offered for download yet | only its syntax was checked |
 | Start with a click | tried in a clean Debian container, without a desktop | not yet on a real Windows | only its syntax was checked |
 | Real phone with this package | not yet | not yet | not yet |
 | Real Codex or Hermes turn with this package | not yet | not yet | not yet |
