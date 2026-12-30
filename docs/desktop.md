@@ -122,7 +122,7 @@ To uninstall, stop the broker, remove automatic startup and remove the two clien
 
 ## When winget says that it failed
 
-This is for the Windows installer, which isn't offered for download yet. When it says no, `winget` shows one of these two numbers, with a short reason and a link to this page. Any other number comes from Windows or from the installer's own technique, for example when the disk is full.
+This is for the Windows installer, which isn't offered for download yet. When it says no, `winget` shows one of these two numbers, with a short reason and a link to this page. Other numbers can come from `winget`, Windows or the installer itself, for example when the disk is full.
 
 | Number | What happened | What to do |
 | --- | --- | --- |
