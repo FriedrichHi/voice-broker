@@ -434,6 +434,9 @@ def _free_plan(cfg: Config, kind: str, command: Any) -> Plan:
                 label=f"free command as {host.user} on {free.host}", says=says)
 
 
+CHANGED_NOW = "the settings changed at this very moment; ask again"
+
+
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -468,7 +471,7 @@ class Broker:
         # Open windows live in memory only: a restart of the broker (an update, for example) closes them all.
         self._windows: dict[str, dict[str, Any]] = {}
         self._rejections: dict[str, list[float]] = {}
-        self._resolves: list[float] = []
+        self._resolves: dict[bool, list[float]] = {True: [], False: []}     # for what runs at once, and what asks
         for approval_id in self.store.interrupt_unfinished():
             self.audit.write("interrupted", id=approval_id, reason="broker restarted while it was running")
         # A request still waiting for the owner when the broker stopped (an update, for example) does not
@@ -523,6 +526,8 @@ class Broker:
                 # the owner approved this kind of action for this session for a while: it runs like an
                 # instant action, and it is shown on the phone as it runs.
                 plan = dataclasses.replace(plan, tier="A", review="")
+            if self.load_config().policy_version != cfg.policy_version:
+                return self._refuse(requester, CHANGED_NOW)     # looking up the target takes time
             admitted = self._admit_locked(cfg, plan, requester, idem)
             if window is not None and admitted.get("record") and not admitted.get("existing"):
                 window["used"] += 1
@@ -664,12 +669,12 @@ class Broker:
         This runs unapproved, so a resolve command must only look; it is capped like requests."""
         if self.stop_flag.exists():
             raise RequestError("the kill switch is on")
-        now = time.monotonic()
-        with self._admit:
-            self._resolves = [t for t in self._resolves if now - t < HOUR_SECONDS]
-            if len(self._resolves) >= cfg.max_per_hour:
+        now, instant = time.monotonic(), action.tier == "A"
+        with self._admit:       # counted apart, like the requests themselves
+            recent = self._resolves[instant] = [t for t in self._resolves[instant] if now - t < HOUR_SECONDS]
+            if len(recent) >= (cfg.max_instant_per_hour if instant else cfg.max_per_hour):
                 raise RequestError("too many requests in the last hour")
-            self._resolves.append(now)
+            recent.append(now)
         try:
             argv, stdin = resolve_argv(cfg, action, values)
             result = self.runner.run(argv, RESOLVE_TIMEOUT_SECONDS, RESOLVE_OUTPUT_CAP, stdin)
@@ -855,7 +860,7 @@ class Broker:
         return {"ok": True, "state": rec["state"], "reason": "already approved"}
 
     def _approve(self, rec: dict[str, Any], cfg: Config, now: float, via: str, source: str = "") -> dict[str, Any]:
-        approval_id = rec["id"]
+        approval_id, cfg = rec["id"], self.load_config()        # the ones in force now, not when the page was opened
         if rec["expires"] <= now:
             return self._came_to_nothing(rec, st.EXPIRED, "this request expired, nothing ran", source)
         if rec["policy"] != cfg.policy_version or transport_of(cfg) != self.transport:
@@ -973,8 +978,13 @@ class Broker:
         return {"ok": moved, "state": state if moved else rec["state"], "reason": reason}
 
     def _execute_approved(self, cfg: Config, plan: Plan, approval_id: str) -> None:
-        if self.store.transition(approval_id, st.APPROVED, st.RUNNING):
-            self._execute(cfg, plan, approval_id)
+        if not self.store.transition(approval_id, st.APPROVED, st.RUNNING):
+            return
+        if self.load_config().policy_version != cfg.policy_version:
+            self.store.finish(approval_id, st.CANCELLED, {"reason": "the settings changed before this could run"})
+            self.audit.write("cancelled", id=approval_id, reason="settings changed before it ran")
+            return
+        self._execute(cfg, plan, approval_id)
 
     def _execute(self, cfg: Config, plan: Plan, approval_id: str) -> None:
         if self.stop_flag.exists():

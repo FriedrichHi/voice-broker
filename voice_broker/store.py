@@ -103,13 +103,13 @@ class Store:
                 "SELECT COUNT(*) FROM approvals WHERE state=? AND expires>?", (PENDING, now)
             ).fetchone()[0]
 
-    def waiting(self, now: float) -> list[dict[str, Any]]:
+    def waiting(self, now: float, policy: str | None = None) -> list[dict[str, Any]]:
         """Requests still waiting for the owner and not yet expired, oldest first: kind, target, tier and
-        times only, never the command or its text."""
+        times only, never the command or its text. With `policy`: only those that can still be approved."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT id, kind, target, tier, created, expires FROM approvals WHERE state=? AND expires>? "
-                "ORDER BY created", (PENDING, now)).fetchall()
+                "AND policy=coalesce(?,policy) ORDER BY created", (PENDING, now, policy)).fetchall()
         return [dict(zip(("id", "kind", "target", "tier", "created", "expires"), r)) for r in rows]
 
     def count_pending_by(self, requester: str, now: float) -> int:

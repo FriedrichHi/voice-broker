@@ -168,6 +168,12 @@ def quiet(log):
             sys.stderr, threading.excepthook = before, hook
 
 
+def connected(root):
+    """The agents that were chosen at the setup, switched on or not."""
+    tools = json.loads((root / "desktop.json").read_bytes()).get("tools", {})
+    return [name for name in ("codex", "hermes") if name in tools]
+
+
 def phone_services(cfg, root):
     notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url,
                             cfg.request_priority)
@@ -370,7 +376,7 @@ def run(args):
     elif cmd == "mcp":
         from voice_broker import mcp_adapter
         mcp_adapter.call = partial(ipc.call, root)
-        guidance = mcp_adapter.RULES + "\n" + workflow.instructions(workflow.load(root))
+        guidance = mcp_adapter.RULES + "\n" + workflow.instructions(workflow.load(root), connected(root))
         server = mcp_adapter.MCPServer("ops", instructions=guidance)
         for func in (mcp_adapter.ops_list, mcp_adapter.ops_check):
             server.tool(annotations=mcp_adapter.READ_ONLY)(func)

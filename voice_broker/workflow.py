@@ -139,9 +139,10 @@ def preview(text, current):
     return validate({**current, **validate(doc["preferences"], PORTABLE)})
 
 
-def instructions(values):
+def instructions(values, agents=("codex", "hermes")):
+    """`agents`: the connected ones. A window needs one that is switched on."""
     v = validate(values)
-    minutes = min(v["ceiling"], v["window"]) if any(v[k] == "tap" for k in COVERED) else 0
+    minutes = min(v["ceiling"], v["window"]) if any(v[k] == "tap" for k in COVERED) and any(v[a] for a in agents) else 0
     lines = [
         f'Use {v["speech"]} spoken answers. Report progress at {v["progress"]} intervals.',
         f'Prefer {v["preferred"]} if available and authorized.' if v["preferred"] != "ask" else

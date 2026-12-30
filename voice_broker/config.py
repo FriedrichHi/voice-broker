@@ -298,8 +298,8 @@ def looser(cfg: Config) -> list[str]:
     said = [f"{a.name} {KINDS[a.kind] if a.kind else 'names no level of its own'} and {LOOSE[a.tier]}."
             for a in cfg.actions.values() if (a.kind or a.inherited) and a.tier in LOOSE]
     covered = {name for a in cfg.actions.values() for name in a.window}
-    said += [f"{a.name} {KINDS[a.kind]}, and a window can cover it. In one, it does not ask each time."
-             for a in cfg.actions.values() if a.kind and a.name in covered]
+    said += [f"{a.name} {KINDS[a.kind] if a.kind else 'names no level of its own'}, and a window can cover it. In one, it does not ask each time."
+             for a in cfg.actions.values() if (a.kind or a.inherited) and a.name in covered]
     return said + [f"The free command {f.kind} can run anything on {f.host} and {LOOSE[f.tier]}." for f in cfg.free.values() if f.tier in LOOSE]
 
 

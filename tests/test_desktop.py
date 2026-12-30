@@ -386,6 +386,9 @@ def test_no_attempt_begins_after_the_time_is_up(monkeypatch, start, setting_take
 def test_two_clients_share_one_broker(root):
     from voice_broker import workflow
     workflow.save_private(root / "workflow.json", dict(workflow.DEFAULTS, window=90, ceiling=30))
+    # Windows are only spoken of with an agent connected. Without a phone its program is not looked at.
+    profile = json.loads((root / "desktop.json").read_bytes())
+    workflow.save_private(root / "desktop.json", dict(profile, tools={"git": "git", "codex": "codex"}))
     prefix = [sys.executable, "-m", "voice_broker.desktop", "--profile", str(root)]
     proc = subprocess.Popen([*prefix, "serve"])
     async def probe():

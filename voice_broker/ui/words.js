@@ -47,7 +47,7 @@ const WORDS = {
   levelWindow: {
     ...LEVEL,
     name: "Open a permission window",
-    line: "For a while, starting, messaging and ending sessions then run without a tap each time.",
+    line: "For a while, starting, messaging and ending then run without a tap each time, if they take one above.",
     more: "A window counts only for those of the three that take a tap above. What needs your passkey keeps asking, and so do interrupting, reading and listing if you set them to ask. If none of the three takes a tap, there is no window. A window can't be opened without asking you.",
   },
   waiting: {

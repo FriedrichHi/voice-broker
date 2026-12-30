@@ -90,8 +90,7 @@ class Escalator:
         the audit)."""
         cfg = self.load_config()
         now = self.clock()
-        self.store.cancel_outdated(cfg.policy_version)      # nobody could approve those, so nobody is reminded
-        waiting = self.store.waiting(now)
+        waiting = self.store.waiting(now, cfg.policy_version)
         ids = {r["id"] for r in waiting}
         self._announced = {k: v for k, v in self._announced.items() if k in ids}
         self._pings = {k: v for k, v in self._pings.items() if k in ids}
@@ -141,6 +140,8 @@ class Escalator:
         # the last reminder: nothing listed will be announced again (those about to expire won't be)
         last = all(self._announced[r["id"]] >= len(esc.after_minutes) or r["expires"] - now < MIN_LEFT_SECONDS
                    for r in waiting)
+        if self.load_config().policy_version != cfg.policy_version:
+            return None                             # nobody can approve these any more
         title, text = summary(waiting, now, last, cfg)
         sent = {"ntfy": self._ntfy(title, text)}
         for r in waiting:                           # the alert covers every request it lists
@@ -187,7 +188,7 @@ class Escalator:
         now = self.clock()
         if self.stop_flag.exists() or self._quiet(cfg.escalation, now):
             return []
-        current = {r["id"] for r in self.store.waiting(now)}
+        current = {r["id"] for r in self.store.waiting(now, self.load_config().policy_version)}
         return [r for r in listed if r["id"] in current and r["expires"] - now >= MIN_LEFT_SECONDS]
 
     def _pinged(self, listed: list[dict[str, Any]], at: float, delivered: bool) -> None:

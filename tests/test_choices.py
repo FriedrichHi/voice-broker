@@ -196,3 +196,173 @@ def test_the_loudness_of_a_request_is_a_whole_number_from_1_to_5():
     for wrong in ("0", "6", "true", '"4"'):
         with pytest.raises(config.ConfigError):
             config.parse(tomllib.loads(EXAMPLE.replace(where, where + "\nrequest_priority = " + wrong)), "v")
+
+
+# -- texts and limits that follow the choices ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("agent", AGENTS)
+@pytest.mark.parametrize("cmd", ["answer", "transcript"])
+def test_an_approved_read_never_shows_a_later_session_of_that_name(tmp_path, monkeypatch, agent, cmd):
+    monkeypatch.setattr(sessions, "STATE", tmp_path)
+    monkeypatch.setattr(sessions, "launch", lambda turn: None)
+    folder = str(tmp_path)
+    with closing(sessions.database()) as db:
+        def run(*args):
+            return sessions.dispatch(db, [f"{agent}-{args[0]}", *args[1:]], lambda p: Path(p))
+        run("start", folder, "docs", "first task")
+        line = run("resolve", "docs", "read")
+        assert run(cmd, line, "1") == run(cmd, "docs", "1")
+        with db:
+            db.execute("DELETE FROM sessions")
+        run("start", folder, "docs", "second task")
+        assert run(cmd, "docs", "1")
+        with pytest.raises(ValueError):
+            run(cmd, line, "1")
+
+
+def test_reading_looks_its_session_up_only_if_it_has_to_ask():
+    free, asked = table()["worker.read_codex_answer"], table(levelRead="tap")["worker.read_codex_answer"]
+    assert free["argv"][1] == "{session}" and "resolve" not in free
+    assert asked["argv"][1] == "{resolved}" and asked["resolve"][-1] == "read"
+    for part in ("answer", "transcript"):       # two parts that wait can be told apart
+        assert "{part}" in table(levelRead="tap")[f"worker.read_codex_{part}"]["label"]
+
+
+def test_the_assistant_is_only_told_of_windows_that_can_exist():
+    say = lambda **prefs: workflow.instructions(dict(workflow.DEFAULTS, **prefs))  # noqa: E731
+    assert "named window of 60 minutes" in say() and "named window" in say(levelStart="nothing", levelEnd="passkey")
+    assert "Windows disabled" in say(levelStart="nothing", levelMessage="passkey", levelEnd="nothing")
+    assert "Windows disabled" in say(codex=False, hermes=False)
+    assert "Windows disabled" in workflow.instructions(dict(workflow.DEFAULTS, codex=False), ["codex"])
+
+
+def test_a_start_says_that_interrupting_asks_only_if_it_does():
+    assert "That needs your yes, too" in table()["worker.start_codex_session"]["after"]
+    assert "needs your yes" not in table(levelInterrupt="nothing")["worker.start_codex_session"]["after"]
+
+
+@pytest.mark.parametrize("tier,said", [("A", 1), ("B", 1), ("C", 0)])
+def test_a_lower_level_for_all_others_is_said_too(tier, said):
+    lines = config.looser(parsed(f'\n[levels]\nother = "{tier}"\n' + action("demo.new")))
+    assert len(lines) == said and all(line.startswith("demo.new names no level of its own") for line in lines)
+
+
+def test_a_window_over_an_action_without_a_level_is_said():
+    window = ('\n[actions."demo.more"]\ntier = "B"\nparams = { minutes = "minutes", sessions = "sessions" }\n'
+              'window = ["demo.new"]\n')
+    assert "a window can cover it" in config.looser(parsed('\n[levels]\nother = "B"\n' + action("demo.new") + window))[1]
+
+
+@pytest.mark.parametrize("kind", ['["delete"]', "1", "{ a = 1 }"])
+def test_a_kind_of_the_wrong_type_is_named_as_the_mistake(kind):
+    with pytest.raises(config.ConfigError, match="demo.new.kind"):
+        parsed(action("demo.new", f"kind = {kind}"))
+
+
+def test_a_changed_loudness_asks_for_a_restart_like_the_rest_of_the_notification():
+    where = 'topic = "replace-with-private-topic"'
+    louder = config.parse(tomllib.loads(EXAMPLE.replace(where, where + "\nrequest_priority = 5")), "v")
+    assert core.transport_of(louder) != core.transport_of(parsed(""))
+
+
+# -- a change of the settings while something is on its way ------------------------------------------------------------------
+
+LOOK = action("demo.look", 'tier = "B"', 'params = { session = "session" }', 'resolve = ["/usr/bin/printf", "{session}"]').replace(
+    '["/usr/bin/printf", "x"]', '["/usr/bin/printf", "{resolved}"]')
+
+
+class Desk:
+    """A real broker with a phone and commands that only take notes, and settings that can change at any moment."""
+
+    def __init__(self, root):
+        from voice_broker.audit import Audit
+        from voice_broker.runner import Result
+        from voice_broker.store import Store
+        self.version, self.sent, self.ran, self.nudges, self.looking = "one", [], [], [], lambda: None
+        desk = self
+
+        class Phone:
+            def send(self, approval, token, *a, **k):
+                desk.sent.append((approval["id"], token))
+                return "title"
+
+            def nudge(self, title, text, priority):
+                desk.nudges.append(title)
+
+            urgent = nudge
+
+        class Runner:
+            def run(self, argv, timeout, cap, stdin=None):
+                if argv[-1] == "docs":
+                    desk.looking()
+                    return Result(0, "found docs", 0, False)
+                desk.ran.append(argv)
+                return Result(0, "ok", 0, False)
+
+        self.broker = core.Broker(self.load, Store(root / "b.db"), Runner(), Phone(), Audit(root / "a.jsonl"), root / "STOP")
+
+    def load(self):
+        return config.parse(tomllib.loads(EXAMPLE + LOOK + action("demo.free", 'tier = "A"', 'params = { session = "session" }',
+                                                                  'resolve = ["/usr/bin/printf", "{session}"]').replace(
+            '["/usr/bin/printf", "x"]', '["/usr/bin/printf", "{resolved}"]')), self.version)
+
+    def ask(self, target="demo.preview", **params):
+        return self.broker.request(dict(kind="action", target=target, params=params or {"name": "docs"}), "test")
+
+
+def test_a_request_of_older_settings_never_takes_the_place_of_a_newer_one(tmp_path):
+    desk = Desk(tmp_path)
+    newer = []
+
+    def change():
+        desk.looking = lambda: None
+        desk.version = "two"
+        newer.append(desk.ask())
+    desk.looking = change
+    assert desk.ask("demo.look", session="docs")["state"] == "refused"
+    assert desk.broker.store.get(newer[0]["id"])["state"] == "pending" and len(desk.sent) == 1
+
+
+def test_requests_of_older_settings_take_up_no_place_and_remind_nobody(tmp_path):
+    from voice_broker.escalate import Escalator
+    desk = Desk(tmp_path)
+    old = [desk.ask()["id"] for _ in range(3)]
+    assert desk.ask()["state"] == "refused"                         # three may wait
+    escalator = Escalator(desk.load, desk.broker.store, desk.broker.notifier, desk.broker.audit, desk.broker.stop_flag,
+                          clock=lambda: desk.broker.clock() + 70)
+    desk.version = "two"
+    assert escalator.tick() is None and desk.nudges == []
+    assert desk.ask()["state"] == "pending"
+    assert {desk.broker.store.get(i)["state"] for i in old} == {"cancelled"}
+
+
+def test_a_tap_never_starts_what_was_asked_under_older_settings(tmp_path, monkeypatch):
+    desk = Desk(tmp_path)
+    desk.ask()
+    get = desk.broker.store.get
+
+    def change(ident):                                              # between reading the settings and the approval
+        desk.version = "two"
+        return get(ident)
+    monkeypatch.setattr(desk.broker.store, "get", change)
+    answer = desk.broker.decide(*desk.sent[0], "approve")
+    assert not answer["ok"] and "settings changed" in answer["reason"] and desk.ran == []
+
+
+def test_an_approved_command_looks_once_more_before_it_starts(tmp_path):
+    desk = Desk(tmp_path)
+    asked = desk.ask()
+    desk.broker.store.transition(asked["id"], "pending", "approved")
+    cfg = desk.load()
+    plan = core.build_plan(cfg, dict(kind="action", target="demo.preview", command=core.params_command({"name": "docs"})))
+    desk.version = "two"
+    desk.broker._execute_approved(cfg, plan, asked["id"])
+    assert desk.broker.store.get(asked["id"])["state"] == "cancelled" and desk.ran == []
+
+
+def test_look_ups_for_what_runs_at_once_leave_the_others_their_places(tmp_path):
+    desk = Desk(tmp_path)
+    limit = desk.load().max_per_hour
+    for _ in range(limit + 1):
+        assert desk.ask("demo.free", session="docs")["state"] != "refused"
+    assert desk.ask("demo.look", session="docs")["state"] == "pending"

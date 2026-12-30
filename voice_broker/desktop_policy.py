@@ -106,7 +106,7 @@ def words(agent, workspace, clear=False, prefs=workflow.DEFAULTS):
     who, where = NAMES[agent], folder_words(workspace)
     look = "Your assistant can tell you how it is going."
     stop = (f"Your assistant can tell you whether it did, and how it is going. To stop {who}, ask it to interrupt "
-            "this session." + (" That comes to your phone, too." if prefs["levelInterrupt"] != "nothing" else ""))
+            "this session." + (" That needs your yes, too." if prefs["levelInterrupt"] != "nothing" else ""))
     return {
         "list": dict(label=f"List the {who} sessions", says=f"Tell your assistant which {who} sessions there are.",
                      description=f"List the {who} sessions. They work in {workspace}."),
@@ -124,10 +124,10 @@ def words(agent, workspace, clear=False, prefs=workflow.DEFAULTS):
                           says=f"Interrupt {{target}}, a {who} session. It is told to stop what it is doing right now.",
                           after=f"The session is told to stop. It stays, so you can send it another message later. {look}",
                           description=f"Interrupt a {who} session. It works in {workspace}."),
-        "answer": dict(label=f"Read an answer of {{target}} ({who})",
+        "answer": dict(label=f"Read an answer of {{target}}, part {{part}} ({who})",
                        says=f"Let your assistant read the last answer of {{target}}, a {who} session, part {{part}}.",
                        description=f"Read the last answer of a {who} session. It works in {workspace}."),
-        "transcript": dict(label=f"Read all of {{target}} ({who})",
+        "transcript": dict(label=f"Read the conversation of {{target}}, part {{part}} ({who})",
                            says=f"Let your assistant read the questions and answers of {{target}}, a {who} session, part {{part}}.",
                            description=f"Read all of a {who} session. It works in {workspace}."),
     }

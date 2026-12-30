@@ -262,12 +262,13 @@ function textField(key, label, line, more, extra = "") {
 // What needs what, in words, from the saved settings.
 const DOES = { levelStart: "starting a session", levelMessage: "messaging a session", levelInterrupt: "interrupting a session", levelEnd: "ending a session", levelList: "listing the sessions", levelRead: "reading what sessions wrote", levelWindow: "opening a permission window" };
 const COVERED = ["levelStart", "levelMessage", "levelEnd"];
-const needing = (choice) => Object.keys(DOES).filter((k) => s.prefs[k] === choice).map((k) => DOES[k]).join(", ");
+const noWindows = () => (COVERED.some((k) => draft[k] === "tap") ? "" : "There are no windows with these choices, because none of starting, messaging and ending takes a tap.");
+const needing = (choice) => Object.keys(DOES).filter((k) => s.prefs[k] === choice && (k !== "levelWindow" || canWindow(s.prefs))).map((k) => DOES[k]).join(", ");
 const sentence = (text) => text[0].toUpperCase() + text.slice(1);
 const canWindow = (prefs) => prefs.ceiling > 0 && COVERED.some((k) => prefs[k] === "tap");
 const needsFacts = () =>
   `<dt>Runs without asking you</dt><dd>Asking whether Voice Broker is there, reading requests with their text, also refused ones, closing windows${needing("nothing") ? ", " + needing("nothing") : ""}.</dd>` +
-  (needing("tap") ? `<dt>Takes your tap</dt><dd>${sentence(needing("tap"))}.${canWindow(s.prefs) ? " A permission window is a time you allow, in which starting, messaging and ending need not take a tap each time." : ""}</dd>` : "") +
+  (needing("tap") ? `<dt>Takes your tap</dt><dd>${sentence(needing("tap"))}.${canWindow(s.prefs) ? ` A permission window is a time you allow, in which these need no tap each time: ${COVERED.filter((k) => s.prefs[k] === "tap").map((k) => DOES[k]).join(", ")}.` : ""}</dd>` : "") +
   (needing("passkey") ? `<dt>Takes your passkey</dt><dd>${sentence(needing("passkey"))}.</dd>` : "");
 const example = () => (s.platform === "win32" ? "C:\\Projects\\sample" : "/home/you/projects/sample");
 const flowScreens = {
@@ -502,7 +503,7 @@ const pages = {
       title("Permissions", "What your assistant may do without asking each time, and how often it may ask. These settings are never copied to or from another computer.") +
       section("What each action needs", s.keys.length ? "" : `To choose your passkey, add one under ${link("phone", "Phone", "quiet")} first.`, settings("levelStart", "levelMessage", "levelInterrupt", "levelEnd", "levelRead", "levelList", "levelWindow")) +
       section("Always at once", "", "<p>Asking whether Voice Broker is there, reading requests with their text, also refused ones, and closing windows. These only look, or take permission away.</p>") +
-      section("Windows", COVERED.some((k) => draft[k] === "tap") ? "" : "There are no windows now, because none of starting, messaging and ending takes a tap.", settings("ceiling", "namesOnly", "windowSteps")) +
+      section("Windows", "", `<p id="no-windows">${noWindows()}</p>` + settings("ceiling", "namesOnly", "windowSteps")) +
       section("Requests", "", settings("expiry", "limit", "waiting")) +
       section("What is kept", "Two of three records can be shortened here. The audit file can't.", settings("retention", "history") + controls(link("where", "See all files")))
     );
@@ -953,6 +954,7 @@ document.addEventListener("keydown", (e) => {
 function changed(k) {
   $(`[data-default="${k}"]`).innerHTML = defaultLine(k);
   $(`[data-risk="${k}"]`).innerHTML = riskOf(k);
+  if ($("#no-windows")) $("#no-windows").textContent = noWindows();
   saveBar();
 }
 document.addEventListener("input", (e) => {
