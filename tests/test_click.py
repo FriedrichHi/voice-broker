@@ -232,7 +232,7 @@ def test_the_page_learns_since_when_the_broker_runs(root):
     try:
         for _ in range(50):
             found = dashboard.status(root)
-            if found["online"]:
+            if found["since"]:          # a slow computer may first only say that it is busy
                 break
             time.sleep(.1)
         assert found["online"] and began - 1 <= found["since"] <= time.time()

@@ -30,6 +30,8 @@ window.previewCall = async (op, b) => {
     };
   if (op === "state") d.topic = "voice-" + Math.random().toString(36).slice(2);
   if (op === "save") {
+    const locked = Object.keys(b.prefs).find((k) => k.startsWith("level") && b.prefs[k] === "passkey" && d.prefs[k] !== "passkey");
+    if (locked && !d.keys.length) throw Object.assign(Error(), { problem: { what: "There is no passkey yet, so nobody could approve this.", do: "Add one under Phone first, then choose it here.", kept: "Your settings are unchanged.", field: locked, action: "open-phone" } });
     d.prefs = { ...b.prefs };
     d.revision++;
   }

@@ -48,15 +48,16 @@ class Notifier(Protocol):
 
 
 class NtfyNotifier:
-    def __init__(self, url: str, topic: str, token_file: Path, approval_url: str, passkey_url: str = "") -> None:
+    def __init__(self, url: str, topic: str, token_file: Path, approval_url: str, passkey_url: str = "",
+                 request_priority: int = HIGH_PRIORITY) -> None:
         self.url, self.topic, self.token_file, self.approval_url = url, topic, token_file, approval_url
-        self.passkey_url = passkey_url
+        self.passkey_url, self.request_priority = passkey_url, request_priority
 
     def send(self, approval: dict[str, Any], token: str, details: str, review: str = "",
              label: str = "", says: str = "", queue: str = "") -> str:
         """Sends it, and answers the title the phone shows, for the caller to repeat."""
         payload = message(self.topic, self.approval_url, approval, token, details, self.passkey_url, review,
-                          label, says, queue)
+                          label, says, queue, self.request_priority)
         self._post(payload)
         return payload["title"]
 
@@ -128,7 +129,7 @@ def fitting_head(says: str, queue: str, details: str, page_only: bool = False) -
 
 def message(topic: str, approval_url: str, approval: dict[str, Any], token: str, details: str,
             passkey_url: str = "", review: Any = "", label: str = "", says: str = "",
-            queue: str = "") -> dict[str, Any]:
+            queue: str = "", priority: int = HIGH_PRIORITY) -> dict[str, Any]:
     """`says` and `queue` (plain.py) go above the exact request: what will happen, in one sentence,
     and which of several waiting requests this is. `label` names it in the title; without one, the
     title names the action as before."""
@@ -168,7 +169,7 @@ def message(topic: str, approval_url: str, approval: dict[str, Any], token: str,
         "topic": topic,
         "title": title,
         "message": details,
-        "priority": HIGH_PRIORITY,
+        "priority": priority,
         "tags": ["warning"],
         "actions": [approve, *extra, _button("Deny", "deny", approval_url, approval["id"], token)],
     }

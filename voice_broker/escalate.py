@@ -60,7 +60,9 @@ NUDGE_SLACK_SECONDS = 1.0
 class Escalator:
     def __init__(self, load_config: Callable[[], Config], store: st.Store, notifier: Any,
                  audit: Audit, stop_flag: Any, clock: Callable[[], float] = time.time,
-                 local_minutes: Callable[[float], int] | None = None) -> None:
+                 local_minutes: Callable[[float], int] | None = None,
+                 drop_outdated: Callable[[], None] | None = None) -> None:
+        self.drop_outdated = drop_outdated
         self.load_config, self.store, self.notifier = load_config, store, notifier
         self.audit, self.stop_flag, self.clock = audit, stop_flag, clock
         self.local_minutes = local_minutes or _local_minutes
@@ -88,9 +90,11 @@ class Escalator:
     def tick(self) -> dict[str, Any] | None:
         """Send one alert, or else the nudges, that are due; answer what was sent (for tests and
         the audit)."""
+        if self.drop_outdated is not None:
+            self.drop_outdated()
         cfg = self.load_config()
         now = self.clock()
-        waiting = self.store.waiting(now)
+        waiting = self.store.waiting(now, cfg.policy_version)
         ids = {r["id"] for r in waiting}
         self._announced = {k: v for k, v in self._announced.items() if k in ids}
         self._pings = {k: v for k, v in self._pings.items() if k in ids}
@@ -129,6 +133,8 @@ class Escalator:
             if all(r["expires"] - (free_at + TICK_SECONDS) >= MIN_LEFT_SECONDS for r in due):
                 self._held.update({r["id"]: reached[r["id"]] for r in due})
                 return None
+        if self.load_config().policy_version != cfg.policy_version:
+            return None                             # nobody can approve these any more
         stage = max(reached[r["id"]] for r in due)
         for r in waiting:
             # Listed now, so it counts as announced, as far as this alert's stage goes, but never
@@ -186,7 +192,7 @@ class Escalator:
         now = self.clock()
         if self.stop_flag.exists() or self._quiet(cfg.escalation, now):
             return []
-        current = {r["id"] for r in self.store.waiting(now)}
+        current = {r["id"] for r in self.store.waiting(now, self.load_config().policy_version)}
         return [r for r in listed if r["id"] in current and r["expires"] - now >= MIN_LEFT_SECONDS]
 
     def _pinged(self, listed: list[dict[str, Any]], at: float, delivered: bool) -> None:

@@ -22,6 +22,8 @@ LISTEN = "http://127.0.0.1:8790"  # the only address the phone proxy forwards to
 
 
 NAMES = {"git": "Git", "codex": "Codex", "hermes": "Hermes"}
+TIERS = {"nothing": "A", "tap": "B", "passkey": "C"}
+COVERED = ("start", "message", "end")       # what a window can cover, as far as it takes a tap
 
 
 def origin(value, field=""):
@@ -98,15 +100,16 @@ def folder_words(workspace):
     return f"the folder “{name}”" if re.fullmatch(r"\w[\w .-]{0,39}", name) else "your project folder"
 
 
-def words(agent, workspace, clear=False):
+def words(agent, workspace, clear=False, prefs=workflow.DEFAULTS):
     """What the phone says for each command: the title, the sentence, what runs once it is approved, and the
     description. The exact request always comes with them."""
     who, where = NAMES[agent], folder_words(workspace)
     look = "Your assistant can tell you how it is going."
     stop = (f"Your assistant can tell you whether it did, and how it is going. To stop {who}, ask it to interrupt "
-            "this session. That comes to your phone, too.")
+            "this session." + (" That needs your yes, too." if prefs["levelInterrupt"] != "nothing" else ""))
     return {
-        "list": dict(description=f"List the {who} sessions. They work in {workspace}."),
+        "list": dict(label=f"List the {who} sessions", says=f"Tell your assistant which {who} sessions there are.",
+                     description=f"List the {who} sessions. They work in {workspace}."),
         "start": dict(label=f"Start {{name}} ({who})", says=f"Start a {who} session called {{name}} in {where}.",
                       after=f"The task is waiting for {who}, which should start on it in a moment. {stop}",
                       description=f"Start a {who} session. It works in {workspace}."),
@@ -121,13 +124,20 @@ def words(agent, workspace, clear=False):
                           says=f"Interrupt {{target}}, a {who} session. It is told to stop what it is doing right now.",
                           after=f"The session is told to stop. It stays, so you can send it another message later. {look}",
                           description=f"Interrupt a {who} session. It works in {workspace}."),
-        "answer": dict(description=f"Read the last answer of a {who} session. It works in {workspace}."),
-        "transcript": dict(description=f"Read all of a {who} session. It works in {workspace}."),
+        "answer": dict(label=f"Read an answer of {{target}}, part {{part}} ({who})",
+                       says=f"Let your assistant read the last answer of {{target}}, a {who} session, part {{part}}.",
+                       description=f"Read the last answer of a {who} session. It works in {workspace}."),
+        "transcript": dict(label=f"Read the conversation of {{target}}, part {{part}} ({who})",
+                           says=f"Let your assistant read the questions and answers of {{target}}, a {who} session, part {{part}}.",
+                           description=f"Read all of a {who} session. It works in {workspace}."),
     }
 
 
-def actions(agents, workspace, clear=False):
-    """`clear`: ending a session deletes its transcript."""
+def actions(agents, workspace, clear=False, prefs=workflow.DEFAULTS):
+    """`clear`: ending a session deletes its transcript. `prefs` says what each action needs."""
+    needs = {cmd: TIERS[prefs[key]] for cmd, key in (
+        ("start", "levelStart"), ("message", "levelMessage"), ("interrupt", "levelInterrupt"), ("end", "levelEnd"),
+        ("list", "levelList"), ("answer", "levelRead"), ("transcript", "levelRead"))}
     table = {"desktop.status": dict(tier="A", argv=["health"], description="Check the local broker")}
     if not agents:
         return table
@@ -136,31 +146,37 @@ def actions(agents, workspace, clear=False):
         if agent not in ("codex", "hermes"):
             raise Said("Unknown desktop agent")
 
-        said = words(agent, workspace, clear)
+        said = words(agent, workspace, clear, prefs)
 
-        def add(name, tier, cmd, args=(), params=None, resolve=None):
+        def add(name, cmd, args=(), params=None, resolve=None):
             key = "worker." + name.format(agent)
-            action = dict(tier=tier, argv=[agent + "-" + cmd, *args], params=params or {},
+            action = dict(tier=needs[cmd], argv=[agent + "-" + cmd, *args], params=params or {},
                           **said[cmd])
             if resolve:
                 action["resolve"] = [agent + "-resolve", "{session}", resolve]
-            if cmd in ("start", "end", "message"):
+            if cmd in COVERED and needs[cmd] == "B":
                 covered.append(key)
             table[key] = action
 
-        add("{}_sessions", "A", "list")
-        add("start_{}_session", "B", "start", [workspace, "{name}", "{text}"],
+        add("{}_sessions", "list")
+        add("start_{}_session", "start", [workspace, "{name}", "{text}"],
             {"name": "session", "text": "text"})
-        add("message_{}_session", "B", "message", ["{resolved}", "{text}"],
+        add("message_{}_session", "message", ["{resolved}", "{text}"],
             {"session": "session", "text": "text"}, "message")
-        add("end_{}_session", "B", "end", ["{resolved}"], {"session": "session"}, "end")
-        add("interrupt_{}_session", "B", "interrupt", ["{resolved}"], {"session": "session"}, "interrupt")
+        add("end_{}_session", "end", ["{resolved}"], {"session": "session"}, "end")
+        add("interrupt_{}_session", "interrupt", ["{resolved}"], {"session": "session"}, "interrupt")
+        # A read that waits for an approval belongs to the session that was found, not to a later one of that name.
+        asked = needs["answer"] != "A"
+        if not asked:
+            for part in ("answer", "transcript"):
+                said[part] = {"description": said[part]["description"]}
         for part in ("answer", "transcript"):
-            add("read_{}_" + part, "A", part, ["{session}", "{part}"],
-                {"session": "session", "part": "number"})
-    table["worker.window"] = dict(tier="B", params={"minutes": "minutes", "sessions": "sessions"},
-                                  max_minutes=120, window=covered,
-                                  description="Allow managed starts, follow-ups and ends")
+            add("read_{}_" + part, part, ["{resolved}" if asked else "{session}", "{part}"],
+                {"session": "session", "part": "number"}, "read" if asked else None)
+    if covered:         # with nothing that takes a tap, there is nothing a window could allow
+        table["worker.window"] = dict(tier=TIERS[prefs["levelWindow"]], params={"minutes": "minutes", "sessions": "sessions"},
+                                      max_minutes=120, window=covered,
+                                      description="Allow what the list names, for a while, without a tap each time")
     table["worker.stop"] = dict(tier="A", internal="stop_windows", description="Close session windows")
     table["desktop.verify"] = dict(tier="C", argv=["verify"], description="Test the phone passkey")
     return table
@@ -199,7 +215,7 @@ def load(root, prefs=None):
     else:
         url = ntfy = "https://offline.invalid"
         topic = "disabled"
-    table = actions(agents, workspace, prefs["history"] == "clear-on-end")
+    table = actions(agents, workspace, prefs["history"] == "clear-on-end", prefs)
     if phone:
         table["desktop.check"] = dict(
             tier="B", argv=["check"], description="Test a phone tap", label="Test request",
@@ -216,12 +232,12 @@ def load(root, prefs=None):
             del table["worker.window"]
     data = {
         "broker": dict(ssh_key="unused", known_hosts="unused", approval_url=url, listen=LISTEN,
-                       approval_seconds=prefs["expiry"] * 60, max_per_hour=prefs["limit"],
+                       approval_seconds=prefs["expiry"] * 60, max_per_hour=prefs["limit"], max_pending=prefs["waiting"], max_per_window=prefs["windowSteps"],
                        passkey_url=url if phone else "", rp_id=urlsplit(url).hostname if phone else ""),
         "ntfy": dict(url=ntfy, topic=topic, token_file=str(token),
-                     in_window_priority=prefs["priority"]),
+                     in_window_priority=prefs["priority"], request_priority=prefs["askLoud"]),
         "nudge": dict(enabled=prefs["nudge"], every_minutes=prefs["cadence"],
-                      max_count=prefs["reminders"], combine_waiting=prefs["combine"]),
+                      max_count=prefs["reminders"], combine_waiting=prefs["combine"], priority=prefs["remindLoud"]),
         "escalation": dict(quiet_hours=prefs["quiet"], after_minutes=[]),
         "actions": table,
     }

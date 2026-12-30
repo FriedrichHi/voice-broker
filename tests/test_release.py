@@ -264,10 +264,10 @@ def test_a_window_does_not_promise_what_its_actions_cannot_do():
     assert "starting a new session" not in plan.details and "ending it" not in plan.details
 
 
-def test_the_desktop_texts_say_that_a_tap_is_enough():
-    """No real desktop action is level C, so no page may say that the passkey protects one."""
+def test_the_desktop_texts_say_that_the_passkey_is_a_choice():
+    """At first no real desktop action is level C, so no page may say that the passkey protects one."""
     from voice_broker import desktop_policy
     table = desktop_policy.actions({"codex", "hermes"}, "/x")
     assert [name for name, action in table.items() if action["tier"] == "C"] == ["desktop.verify"]
     page = "".join((BASE / "voice_broker/ui" / name).read_text(encoding="utf-8") for name in ("words.js", "app.js"))
-    assert "no real action needs your passkey" in page and "sensitive actions" not in page
+    assert "An action asks for it if you choose so under Permissions" in page and "sensitive actions" not in page

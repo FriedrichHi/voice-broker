@@ -2,11 +2,84 @@
 // Every word about a setting in one place. `line` stands under the setting, `more` behind its info button.
 // `risk` says what a choice opens up; it is shown as soon as one of the values in `when` is chosen.
 const minutes = (n) => (n === 0 ? "No windows" : n === 60 ? "1 hour" : n === 120 ? "2 hours" : n === 1 ? "1 minute" : n + " minutes");
+// What an action can need. The order is from the least to the most, whichever is the default.
+const ASKS = { nothing: "Nothing", tap: "A tap", passkey: "Tap and passkey" };
+const LEVEL = { values: ASKS, order: ["nothing", "tap", "passkey"] };
 const WORDS = {
+  levelStart: {
+    ...LEVEL,
+    name: "Start a session",
+    line: "Codex or Hermes gets a task and works in your project folder.",
+    more: "With a tap, a permission window can cover this. With your passkey, it asks you every time, also while a window is open.",
+    risk: { when: ["nothing"], text: "Whoever controls your assistant can then start sessions that change your files and use up your allowance, and your phone won't tell you." },
+  },
+  levelMessage: {
+    ...LEVEL,
+    name: "Send a session a message",
+    line: "A message can give a session a whole new task.",
+    more: "With a tap, a permission window can cover this. With your passkey, it asks you every time, also while a window is open.",
+    risk: { when: ["nothing"], text: "Whoever controls your assistant can then make a running session do anything that session may do, and your phone won't tell you." },
+  },
+  levelInterrupt: {
+    ...LEVEL,
+    name: "Interrupt a session",
+    line: "It stops what it is doing and can go on later. No window covers this.",
+    risk: { when: ["nothing"], text: "Work can then be stopped halfway without you noticing." },
+  },
+  levelEnd: {
+    ...LEVEL,
+    name: "End a session",
+    line: "If it is still working, it is told to stop. What it changed in the folder stays.",
+    more: "With a tap, a permission window can cover this. With your passkey, it asks you every time, also while a window is open.",
+    risk: { when: ["nothing"], text: "A session can then end without you noticing, and with it its conversation if you chose Delete them below." },
+  },
+  levelRead: {
+    ...LEVEL,
+    name: "Read what a session wrote",
+    line: "Its last answer, or all its questions and answers.",
+    more: "Your assistant needs this to tell you how a session is going. With a tap, a long conversation asks you once for each part. No window covers this.",
+  },
+  levelList: {
+    ...LEVEL,
+    name: "List the sessions",
+    line: "Their names and whether they are working.",
+  },
+  levelWindow: {
+    ...LEVEL,
+    name: "Open a permission window",
+    line: "For a while, starting, messaging and ending then run without a tap each time, if they take one above.",
+    more: "A window counts only for those of the three that take a tap above. What needs your passkey keeps asking, and so do interrupting, reading and listing if you set them to ask. If none of the three takes a tap, there is no window. A window can't be opened without asking you.",
+  },
+  waiting: {
+    name: "Requests that may wait at once",
+    line: "Further ones are refused until you have answered.",
+    show: (n) => (n === 1 ? "One" : String(n)),
+    risk: { when: [5, 10], text: "Many requests at once are easier to mix up." },
+  },
+  windowSteps: {
+    name: "Steps in one window",
+    line: "After so many, your phone is asked again, unless another open window covers the step.",
+    more: "This is a brake in case your assistant runs wild.",
+    show: (n) => n + " steps",
+    risk: { when: [120], text: "More can then happen on one tap." },
+  },
+  askLoud: {
+    name: "How loud a request is",
+    line: "For the notification you approve with.",
+    more: "Your phone's own settings have the last word on sounds.",
+    values: { 1: "Silent, at the bottom of the list", 2: "Silent", 3: "Normal", 4: "Loud", 5: "Loudest" },
+    risk: { when: [1, 2], text: "You may only notice a request when you look, and it runs out after a few minutes." },
+  },
+  remindLoud: {
+    name: "How loud a reminder is",
+    line: "For the notifications that follow while a request waits.",
+    more: "Your phone's own settings have the last word on sounds.",
+    values: { 1: "Silent, at the bottom of the list", 2: "Silent", 3: "Normal", 4: "Loud", 5: "Loudest" },
+  },
   ceiling: {
     name: "Longest permission window",
     line: "No window can be open longer than this.",
-    more: "A permission window lets your assistant start, message and end sessions for a while without asking each time. You open every window yourself with a tap, Voice Broker sends your phone a notice about each step, and Stop closes it. The safest choice is No windows: then starting, messaging and ending always need your tap.",
+    more: "A permission window lets your assistant do for a while what takes a tap, without asking each time: start, message and end sessions. You open every window yourself, Voice Broker sends your phone a notice about each step, and Stop closes it. The safest choice is No windows: then whatever takes a tap asks you every time. What you set to Nothing runs at once either way.",
     show: minutes,
     risk: { when: [60, 90, 120], text: "While a window is open, whoever controls your assistant can use it too. A shorter window keeps that time short." },
   },
@@ -24,7 +97,7 @@ const WORDS = {
   limit: {
     name: "Requests per hour",
     line: "Your assistant can ask for your yes at most this often in an hour.",
-    more: "This protects you from being flooded until you tap without reading. When the limit is reached, further requests that need your yes are refused. Reading and reminders are counted separately.",
+    more: "This protects you from being flooded until you tap without reading. When the limit is reached, further requests that need your yes are refused. What runs without asking you, and reminders, are counted separately.",
     show: (n) => n + " an hour",
   },
   retention: {

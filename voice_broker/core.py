@@ -387,9 +387,10 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
 def certain_session(values: dict[str, str], action: str = "") -> str | None:
     """The session a resolved line names, when the line has the plain form that names it for
     certain (CERTAIN_SESSION_LINE, or MANAGED_LINE of the same agent); None for any other line, or none."""
-    if action.endswith(("_codex_session", "_hermes_session")):
-        managed = MANAGED_LINE.fullmatch(values.get(RESOLVED, ""))
-        return managed.group(2) if managed and action.endswith(f"_{managed.group(1)}_session") else None
+    for agent in ("codex", "hermes"):
+        if action.endswith((f"_{agent}_session", f".read_{agent}_answer", f".read_{agent}_transcript")):
+            managed = MANAGED_LINE.fullmatch(values.get(RESOLVED, ""))
+            return managed.group(2) if managed and managed.group(1) == agent else None
     line = CERTAIN_SESSION_LINE.fullmatch(values.get(RESOLVED, ""))
     return line.group(1) if line and len(line.group(1)) <= CERTAIN_NAME_CHARS else None
 
@@ -433,6 +434,9 @@ def _free_plan(cfg: Config, kind: str, command: Any) -> Plan:
                 label=f"free command as {host.user} on {free.host}", says=says)
 
 
+CHANGED_NOW = "the settings changed at this very moment; ask again"
+
+
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -440,7 +444,7 @@ def token_hash(token: str) -> str:
 def transport_of(cfg: Config) -> tuple[str, ...]:
     """The settings the running notifier, phone endpoint and passkey page were built from."""
     return (cfg.ntfy_url, cfg.ntfy_topic, str(cfg.ntfy_token_file), cfg.approval_url, cfg.passkey_url, cfg.rp_id,
-            cfg.listen)
+            cfg.listen, str(cfg.request_priority))
 
 
 class Broker:
@@ -467,7 +471,7 @@ class Broker:
         # Open windows live in memory only: a restart of the broker (an update, for example) closes them all.
         self._windows: dict[str, dict[str, Any]] = {}
         self._rejections: dict[str, list[float]] = {}
-        self._resolves: list[float] = []
+        self._resolves: dict[bool, list[float]] = {True: [], False: []}     # for what runs at once, and what asks
         for approval_id in self.store.interrupt_unfinished():
             self.audit.write("interrupted", id=approval_id, reason="broker restarted while it was running")
         # A request still waiting for the owner when the broker stopped (an update, for example) does not
@@ -522,6 +526,8 @@ class Broker:
                 # the owner approved this kind of action for this session for a while: it runs like an
                 # instant action, and it is shown on the phone as it runs.
                 plan = dataclasses.replace(plan, tier="A", review="")
+            if self.load_config().policy_version != cfg.policy_version:
+                return self._refuse(requester, CHANGED_NOW)     # looking up the target takes time
             admitted = self._admit_locked(cfg, plan, requester, idem)
             if window is not None and admitted.get("record") and not admitted.get("existing"):
                 window["used"] += 1
@@ -569,13 +575,14 @@ class Broker:
     def _open_windows(self, cfg: Config) -> list[dict[str, Any]]:
         """The windows that are open right now. The kill switch closes every window for good (taking
         the flag away again does not bring one back); so do its end and a change of the settings."""
-        now = self.clock()
         with self._admit:
             if self.stop_flag.exists():
                 closed = list(self._windows)
             else:
+                policy = self.load_config().policy_version      # in force now: a slow request may still hold an older one
+                now = self.clock()                              # after that, because it takes a moment
                 closed = [w for w, win in self._windows.items()
-                          if win["until"] <= now or win["policy"] != cfg.policy_version]
+                          if win["until"] <= now or win["policy"] != policy]
             for window_id in closed:
                 del self._windows[window_id]
             open_now = list(self._windows.values())
@@ -605,7 +612,10 @@ class Broker:
         """The last check before a windowed command starts. The look at the windows is made under
         the same lock that Stop takes, so Stop either comes first (and the command is cancelled) or
         comes after this command was let through."""
-        return any(win["id"] == window_id for win in self._open_windows(self.load_config()))
+        try:
+            return any(win["id"] == window_id for win in self._open_windows(self.load_config()))
+        except Exception:  # noqa: BLE001 (settings that can't be read allow nothing)
+            return False
 
     def _open_window(self, cfg: Config, plan: Plan, approval_id: str) -> None:
         opens = plan.opens
@@ -663,12 +673,15 @@ class Broker:
         This runs unapproved, so a resolve command must only look; it is capped like requests."""
         if self.stop_flag.exists():
             raise RequestError("the kill switch is on")
+        # what an open window may cover runs without asking, so it counts as that
+        instant = action.tier == "A" or any(
+            action.name in win["actions"] and win["used"] < cfg.max_per_window for win in self._open_windows(cfg))
         now = time.monotonic()
-        with self._admit:
-            self._resolves = [t for t in self._resolves if now - t < HOUR_SECONDS]
-            if len(self._resolves) >= cfg.max_per_hour:
+        with self._admit:       # counted apart, like the requests themselves
+            recent = self._resolves[instant] = [t for t in self._resolves[instant] if now - t < HOUR_SECONDS]
+            if len(recent) >= (cfg.max_instant_per_hour if instant else cfg.max_per_hour):
                 raise RequestError("too many requests in the last hour")
-            self._resolves.append(now)
+            recent.append(now)
         try:
             argv, stdin = resolve_argv(cfg, action, values)
             result = self.runner.run(argv, RESOLVE_TIMEOUT_SECONDS, RESOLVE_OUTPUT_CAP, stdin)
@@ -697,6 +710,7 @@ class Broker:
             return self._refuse(requester, "too many requests in the last hour")
         if plan.tier == "C" and not (self.passkeys and self.passkeys.registered()):
             return self._refuse(requester, "fingerprint approval isn't set up yet (no passkey registered)")
+        self.drop_outdated(cfg)
         if plan.tier in ("B", "C") and self.store.count_pending(now) >= cfg.max_pending:
             return self._refuse(requester, "too many requests are already waiting for approval")
         record = self._record(cfg, plan, requester, now, idem)
@@ -711,6 +725,17 @@ class Broker:
                          target=plan.target, tier=plan.tier, command=plan.command, requester=record["requester"],
                          canonical_hash=record["canonical_hash"])
         return {"record": self.store.get(record["id"]), "token": token}
+
+    def drop_outdated(self, cfg: Config) -> None:
+        """A request made under other settings can't be approved any more, so it takes up no place and reminds nobody."""
+        cancelled = self.store.cancel_outdated(cfg.policy_version)
+        if cancelled:
+            self._safe_audit("cancelled", count=cancelled, reason="the settings changed while they were waiting")
+
+    def drop_outdated_now(self) -> None:
+        """For the reminders, which look all the time: going back to earlier settings revives nothing."""
+        with self._admit:
+            self.drop_outdated(self.load_config())
 
     def _record(self, cfg: Config, plan: Plan, requester: str, now: float, idem: str | None) -> dict[str, Any]:
         rec = {"id": uuid.uuid4().hex, "kind": plan.kind, "target": plan.target, "command": plan.command,
@@ -847,7 +872,7 @@ class Broker:
         return {"ok": True, "state": rec["state"], "reason": "already approved"}
 
     def _approve(self, rec: dict[str, Any], cfg: Config, now: float, via: str, source: str = "") -> dict[str, Any]:
-        approval_id = rec["id"]
+        approval_id, cfg = rec["id"], self.load_config()        # the ones in force now, not when the page was opened
         if rec["expires"] <= now:
             return self._came_to_nothing(rec, st.EXPIRED, "this request expired, nothing ran", source)
         if rec["policy"] != cfg.policy_version or transport_of(cfg) != self.transport:
@@ -965,8 +990,17 @@ class Broker:
         return {"ok": moved, "state": state if moved else rec["state"], "reason": reason}
 
     def _execute_approved(self, cfg: Config, plan: Plan, approval_id: str) -> None:
-        if self.store.transition(approval_id, st.APPROVED, st.RUNNING):
-            self._execute(cfg, plan, approval_id)
+        if not self.store.transition(approval_id, st.APPROVED, st.RUNNING):
+            return
+        try:
+            same = self.load_config().policy_version == cfg.policy_version
+        except Exception:  # noqa: BLE001 (a settings file that can't be read allows nothing)
+            same = False
+        if not same:
+            self.store.finish(approval_id, st.CANCELLED, {"reason": "the settings changed before this could run"})
+            self._safe_audit("cancelled", id=approval_id, reason="settings changed before it ran")
+            return
+        self._execute(cfg, plan, approval_id)
 
     def _execute(self, cfg: Config, plan: Plan, approval_id: str) -> None:
         if self.stop_flag.exists():

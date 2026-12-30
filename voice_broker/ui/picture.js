@@ -10,7 +10,7 @@ const LINES = {
 };
 const STEPS_TEXT = [
   ["You ask", "in the chat you already use, today Codex or Hermes"],
-  ["You approve", "on your phone, before a session starts"],
+  ["You approve", "on your phone, whatever you want to be asked about"],
   ["It runs", "as a coding session, in one folder on this computer"],
 ];
 const ICONS = [

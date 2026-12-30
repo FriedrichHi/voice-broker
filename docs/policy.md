@@ -2,7 +2,7 @@
 
 You only need this for the Linux service. The desktop version on Windows, macOS and Linux has a [settings page](setup-ui.md) and a built-in list of actions, and doesn't read this file.
 
-The policy is one TOML file. An action that isn't in it doesn't exist for the assistant. The broker reads the file again for every request. Changing it closes all windows and voids every request that still waits. Settings of the notification itself need a restart.
+The policy is one TOML file. An action that isn't in it doesn't exist for the assistant. The broker reads the file again for every request. Changing it closes all windows and voids every request that still waits, also if you change it back. Settings of the notification itself need a restart.
 
 Start from [examples/broker.toml](../examples/broker.toml). For coding sessions there is [examples/worker.toml](../examples/worker.toml).
 
@@ -18,7 +18,8 @@ description = "Restart the example website"
 
 | Field | Meaning |
 | --- | --- |
-| `tier` | `A` runs at once, `B` needs a tap, `C` a tap and a passkey |
+| `tier` | `A` runs at once, `B` needs a tap, `C` a tap and a passkey. Without it the action gets the level under `[levels]` |
+| `kind` | what the action does, if it is one of these: `outside` sends something out, `delete` deletes something, `pay` spends money |
 | `argv` | the command as a fixed list. On another machine every element is quoted for its login shell. On a Windows machine the first element is a `.ps1` script or a program, never a `.cmd` or `.bat` file |
 | `host` | a machine from `[hosts]`, reached over SSH. Without it the command runs where the broker runs |
 | `params` | values the assistant may fill in, each with a kind. `"{name}"` in `argv` stands for the whole element |
@@ -29,6 +30,20 @@ description = "Restart the example website"
 | `own_tap` | `true` means no window may ever cover this action |
 
 **Kinds of values:** `session`, `sessions`, `text`, `number`, `minutes`, `pid`, `folder`, `path`, `repo`, `pr`, `digest`. A value that doesn't fit is refused before your phone hears about it. Only `text` is free, up to 20,000 characters, and the phone always sets it apart from Voice Broker's own words. It may start with a dash, so if your program reads options, put `"--"` before `"{text}"`.
+
+## Levels by kind
+
+```toml
+[levels]
+other = "C"      # an action without a tier and without a kind
+outside = "C"
+delete = "C"
+pay = "C"
+```
+
+These are the starting values, so you can leave the table out. An action that names its own `tier` keeps it. That way you decide once for everything that deletes, for example, and a new action that you forgot to give a level needs your passkey, unless you lower `other`.
+
+A lower level is your choice, and nothing is refused. Level A means that whoever steers your assistant can do it, as often as `max_instant_per_hour` allows. Level B means that one tap is enough, and everybody who can read your ntfy topic can give it. When it starts, the service says in one sentence each which free commands, marked actions and actions without a level of their own need less than your passkey, and which of them a window can cover.
 
 ## A window
 
@@ -65,7 +80,7 @@ description = "Close all session windows"
 | `max_per_window` | how many actions one window lets through |
 | `timeout_seconds`, `output_cap` | how long a command may run, and how much of its output is kept |
 
-`[ntfy]` holds the server, the topic and the path of the file with the token.
+`[ntfy]` holds the server, the topic and the path of the file with the token. `request_priority` (4) and `in_window_priority` (2) say how loud a request and a step in a window are, from 1 to 5. 1 and 2 are silent.
 
 `[nudge]` and `[escalation]` control reminders while a request waits, with quiet hours. Reminders never have buttons.
 

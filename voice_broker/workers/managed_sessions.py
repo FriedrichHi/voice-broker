@@ -493,12 +493,12 @@ def dispatch(db, argv, validate):
                 (gen, agent, name, folder),
             )
         else:
-            s = find(rows, args[0], exact=cmd in ("end", "message", "interrupt"))
+            s = find(rows, args[0], exact=cmd in ("end", "message", "interrupt") or "|" in args[0])   # an approved read names the line, too
             name, folder, gen = s["name"], s["folder"], s["gen"]
             # an unsupervised program could still be changing files under a follow-up
             occupied = s["status"] in BUSY or (cmd in ("resolve", "message") and survivors(s))
             if cmd == "resolve":
-                if args[1] in ("end", "interrupt") or (args[1] == "message" and not occupied):
+                if args[1] in ("end", "interrupt", "read") or (args[1] == "message" and not occupied):
                     return line(s)
                 raise ValueError
             if cmd == "end":

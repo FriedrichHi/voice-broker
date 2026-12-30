@@ -24,6 +24,21 @@ PORTABLE = {
     "reminders": [2, 1, 3, 5],
     "priority": [2, 1, 3, 4],
 }
+# What an action needs: nothing, a tap, or a tap and the passkey. The first is how it starts out.
+ASKS, FREE = ["tap", "nothing", "passkey"], ["nothing", "tap", "passkey"]
+LEVELS = {
+    "levelStart": ASKS, "levelMessage": ASKS, "levelInterrupt": ASKS, "levelEnd": ASKS,
+    "levelRead": FREE, "levelList": FREE,
+    "levelWindow": ["tap", "passkey"],      # a window for nothing would make every other level nothing
+}
+COVERED = ("levelStart", "levelMessage", "levelEnd")     # what a window can stand for, as far as it takes a tap
+LATER = {
+    **LEVELS,
+    "waiting": [3, 1, 2, 5, 10],
+    "windowSteps": [60, 10, 20, 30, 120],
+    "askLoud": [4, 1, 2, 3, 5],
+    "remindLoud": [5, 1, 2, 3, 4],
+}
 LOCAL = {
     "ceiling": [120, 0, 10, 15, 30, 60, 90],
     "expiry": [2, 1, 3, 5, 10],
@@ -38,6 +53,7 @@ LOCAL = {
     "codex": [True, False], "hermes": [True, False],
     "codexModel": "", "hermesModel": "", "effort": ["default", "low", "medium", "high"],
     "note": "",
+    **LATER,        # settings files from before these are read with the first choice of each
 }
 PRESETS = {
     "Guided": dict(window=15, speech="detailed", progress="frequent", readback=True, clarify=True),
@@ -89,7 +105,8 @@ def load(root):
     path = root / "workflow.json"
     if not path.exists():
         return DEFAULTS.copy()
-    return validate(json.loads(path.read_bytes(), object_pairs_hook=unique))
+    saved = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    return validate({**{k: DEFAULTS[k] for k in LATER}, **saved} if isinstance(saved, dict) else saved)
 
 
 def save_private(path, data):
@@ -122,9 +139,10 @@ def preview(text, current):
     return validate({**current, **validate(doc["preferences"], PORTABLE)})
 
 
-def instructions(values):
+def instructions(values, agents=("codex", "hermes")):
+    """`agents`: the connected ones. A window needs one that is switched on."""
     v = validate(values)
-    minutes = min(v["ceiling"], v["window"])
+    minutes = min(v["ceiling"], v["window"]) if any(v[k] == "tap" for k in COVERED) and any(v[a] for a in agents) else 0
     lines = [
         f'Use {v["speech"]} spoken answers. Report progress at {v["progress"]} intervals.',
         f'Prefer {v["preferred"]} if available and authorized.' if v["preferred"] != "ask" else
