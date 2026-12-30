@@ -541,7 +541,8 @@ const pages = {
       section(
         "Is kept here",
         s.platform !== "win32" || where.token === "missing"
-          ? "Voice Broker doesn't encrypt these files. Whoever can open your folders can read them."
+          ? (where.token === "missing" && s.phone ? "The access token for your phone messages is missing, so Voice Broker can't start. " : "") +
+            "Voice Broker doesn't encrypt these files. Whoever can open your folders can read them."
           : {
               encrypted: "Windows has encrypted the access token for your account, so a copy of that file alone doesn't reveal it.",
               readable: "The access token isn't encrypted yet. Voice Broker has Windows do that when it starts. If this still stands here afterwards, look at the log.",
@@ -744,7 +745,7 @@ async function act(id, seen = s?.stop) {
   if (id.startsWith("reveal-")) return api("reveal", { place: id.slice(7) });
   if (id === "show-log") {
     log = (await api("log")).text;
-    if (!where) await loadWhere();
+    await loadWhere(); // a start may have changed what it says about the access token
     flow = null;
     page = "where";
     render(false);
