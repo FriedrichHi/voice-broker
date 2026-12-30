@@ -94,11 +94,11 @@ def state(path):
 def renew(path):
     """Encrypt what an earlier version, or the owner by hand, saved readable. The old file stays until the new one is
     complete. False if it couldn't be done and the readable one is still in use."""
-    text = text_of(path)
-    if not ENCRYPTS or text.startswith(MARK):
-        return True
-    token = opened(text)
     for left in range(TRIES, -1, -1):
+        text = text_of(path)            # anew each time: the owner may just have saved another one
+        if not ENCRYPTS or text.startswith(MARK):
+            return True
+        token = opened(text)
         try:
             workflow.write_private(path, closed(token))
             return True

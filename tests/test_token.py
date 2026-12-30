@@ -110,6 +110,20 @@ def test_a_file_that_is_being_read_is_only_a_matter_of_patience(root, windows, s
     assert start() == [TOKEN] and len(tries) == 3 and hidden(root)
 
 
+def test_a_token_that_is_saved_between_two_tries_is_the_one_that_stays(root, windows, monkeypatch):
+    replace, tries = Path.replace, []
+
+    def busy(old, new):
+        tries.append(new)
+        if len(tries) == 1:
+            new.write_text("tk_a-newer-one")
+            raise PermissionError
+        return replace(old, new)
+    monkeypatch.setattr(Path, "replace", busy)
+    assert sealed.renew(root / "ntfy-token") and sealed.read(root / "ntfy-token") == "tk_a-newer-one"
+    assert sealed.state(root / "ntfy-token") == "encrypted"
+
+
 @pytest.mark.parametrize("fails", ["encrypting", "writing"])
 def test_what_cannot_be_encrypted_now_keeps_working(root, windows, start, monkeypatch, fails):
     def refuse(*args):
