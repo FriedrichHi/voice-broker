@@ -27,6 +27,16 @@ if (!$p.WaitForExit(900000)) { Write-Host 'The trial is stuck. This is how far i
 Get-Content $out, "$out.err"
 if ((Get-Content $out -Tail 1) -ne 'ALL DONE') { throw 'The trial did not get to its end.' }
 
+# -- the access token that Windows encrypted for that user ----------------------------------------------
+Add-Type -AssemblyName System.Security
+$closed = [Convert]::FromBase64String((Get-Content (Join-Path $shared 'encrypted.txt') -Raw).Trim().Substring(16))
+$open = $null
+try { $open = [Security.Cryptography.ProtectedData]::Unprotect($closed, $null, 'CurrentUser') } catch {
+    if ($_.Exception.GetBaseException() -isnot [Security.Cryptography.CryptographicException]) { throw }
+    'ok    another account, even an administrator, cannot open the access token'
+}
+if ($open) { throw 'Another account could open the access token.' }
+
 # -- the way from the source code: what the script says, also when it refuses --------------------------
 $source = Join-Path $shared 'source'
 New-Item -ItemType Directory -Path $source | Out-Null

@@ -21,7 +21,7 @@ import webbrowser
 
 import segno
 
-from voice_broker import autostart, desktop, desktop_ipc as ipc, desktop_policy as policy, workflow
+from voice_broker import autostart, desktop, desktop_ipc as ipc, desktop_policy as policy, sealed, workflow
 from voice_broker.desktop import LOG, LOG_BEGINS, STOP_SECONDS
 from voice_broker.notify import _NoRedirect
 from voice_broker.problems import Problem, Said, UNCHANGED
@@ -485,7 +485,7 @@ class Panel:
         elif op == "check":
             return self.check(body)
         elif op == "where":
-            return dict(places=places(root), autostart=autostart.state(root), port=policy.LISTEN.rpartition(":")[2])
+            return dict(places=places(root), token=sealed.state(root / "ntfy-token"), autostart=autostart.state(root), port=policy.LISTEN.rpartition(":")[2])
         elif op == "log":
             try:
                 return dict(text=log_end(root, LOG_SHOWN))

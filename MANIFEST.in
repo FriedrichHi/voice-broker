@@ -1,6 +1,7 @@
-include README.md SECURITY.md NOTICE.md LICENSE CONTRIBUTING.md CHANGELOG.md
+include README.md SECURITY.md PRIVACY.md NOTICE.md LICENSE CONTRIBUTING.md CHANGELOG.md
 recursive-include docs *.md *.svg
 recursive-include examples *.toml
 recursive-include desktop *.ps1 *.command *.sh
 include Voice?Broker.cmd Voice?Broker.command
 recursive-include tests *.py *.sh
+recursive-include packaging *.py *.md *.json *.yaml *.iss *.ps1 requirements.txt

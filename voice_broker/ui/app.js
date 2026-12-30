@@ -297,7 +297,7 @@ ${textField("ntfy", "Address of your ntfy server", "For example https://notify.e
 ${textField("topic", "Topic", "The name of the channel your phone listens to. This one was made up for you.", "<p>A topic is like a channel. The name has to be the same here and in the app. Allow only your phone to read it. A name that is hard to guess is not enough by itself.</p>")}
 ${controls(button("qr", "Show as QR code"), button("generate", "Make up a new name"))}
 ${qr ? `<figure class="qr"><img src="${esc(qr.image)}" alt="QR code with the address of the topic"><figcaption>${esc(qr.url)}<br>Contains only this address, no token. If your camera opens a browser, type the name into the app instead.</figcaption></figure>` : ""}
-${textField("secret", "Access token", "A key that lets this computer send to the topic. You make it on your ntfy server. It usually starts with tk_.", `<p>Make a separate user on your ntfy server who may only write to this topic, and a token for that user. The guide has the commands: ${away("server")}. The token is saved on this computer, in a file only you can read. It is only used to sign in to that server, never shown again, and never part of the file under Copy settings.</p>`)}</section>
+${textField("secret", "Access token", "A key that lets this computer send to the topic. You make it on your ntfy server. It usually starts with tk_.", `<p>Make a separate user on your ntfy server who may only write to this topic, and a token for that user. The guide has the commands: ${away("server")}. The token is saved on this computer, in a file only you can read${s.platform === "win32" ? ", and Windows encrypts it for your account" : ""}. It is only used to sign in to that server, never shown again, and never part of the file under Copy settings.</p>`)}</section>
 <section><h2>Your approval page</h2>
 ${textField("approval", "Private address of this computer", "The address your phone opens to approve. For example https://phone.example.org", `<p>Your phone needs a protected way to this computer, and nobody else should have it. One way is Tailscale, a private network between your own devices. Install it here and on your phone, then run this command on this computer: <code>tailscale serve --bg ${port()}</code> It shows you the address to enter here. Any other private address works too, if it leads to port ${port()} on this computer. Never forward the address of this settings page.</p>`, 'inputmode="url"')}</section>
 ${controls(button("step-choose", "Back"), button("phone-done", "Next", "primary"))}`,
@@ -305,7 +305,7 @@ ${controls(button("step-choose", "Back"), button("phone-done", "Next", "primary"
     const list = setup.agents.map((a) => agentName[a]).join(" and ");
     return `<h1 tabindex="-1">Before anything is saved</h1><p class="lead">Read this once. The next step checks the programs, the folder and the server, and sends a code to your phone.</p><div id="trouble"></div>
 <dl class="facts"><dt>Agents</dt><dd>${esc(list)}</dd><dt>Sessions work in</dt><dd class="path">${esc(setup.workspace)}</dd><dt>Messages go to</dt><dd class="path">${esc(setup.ntfy)}, topic ${esc(setup.topic)}</dd><dt>You approve at</dt><dd class="path">${esc(setup.approval)}</dd>
-<dt>Saved on this computer</dt><dd>These choices and the access token, in a folder only you can read.</dd>
+<dt>Saved on this computer</dt><dd>These choices and the access token, in a folder only you can read.${s.platform === "win32" ? " Windows encrypts the token for your account." : ""}</dd>
 <dt>Leaves this computer</dt><dd>Each request that needs your yes goes to your ntfy server and to your phone, with the text of the task. A long text is shortened there and complete on the approval page. Your tasks, the files that Codex or Hermes read and their answers go to the company that runs the model. Choose a folder without anything that must not go there.</dd>
 <dt>Who can approve</dt><dd>Everybody who can read the topic on your ntfy server. Allow only your phone to read it.</dd>
 <dt>Works while</dt><dd>This computer is switched on, awake and online.</dd>
@@ -540,7 +540,14 @@ const pages = {
       ) +
       section(
         "Is kept here",
-        "Voice Broker doesn't encrypt these files. Whoever can open your folders can read them.",
+        s.platform !== "win32" || where.token === "missing"
+          ? (where.token === "missing" && s.phone ? "The access token for your phone messages is missing, so Voice Broker can't start. " : "") +
+            "Voice Broker doesn't encrypt these files. Whoever can open your folders can read them."
+          : {
+              encrypted: "Windows has encrypted the access token for your account, so a copy of that file alone doesn't reveal it.",
+              readable: "The access token isn't encrypted yet. Voice Broker has Windows do that when it starts. If this still stands here afterwards, look at the log.",
+              unreadable: "The access token can't be read. Look at the log when you start Voice Broker.",
+            }[where.token] + " The other files aren't encrypted. Whoever can open your folders can read them.",
         where.places
           .map((p) => {
             const [name, holds] = PLACES[p.id];
@@ -738,7 +745,7 @@ async function act(id, seen = s?.stop) {
   if (id.startsWith("reveal-")) return api("reveal", { place: id.slice(7) });
   if (id === "show-log") {
     log = (await api("log")).text;
-    if (!where) await loadWhere();
+    await loadWhere(); // a start may have changed what it says about the access token
     flow = null;
     page = "where";
     render(false);

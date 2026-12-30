@@ -94,8 +94,8 @@ Then choose one:
 
 | | Linux | Windows | macOS |
 | --- | --- | --- | --- |
-| Automated tests | pass | passed on 19 December 2026 for an earlier version, not repeated since | never run |
-| Installer | not needed | tried on one machine on the same day | only its syntax was checked |
+| Automated tests | pass | pass on GitHub's machine | pass on GitHub's machine |
+| Installer | not needed | installing, going over the same version and removing pass on GitHub's machine. Not offered for download yet | only its syntax was checked |
 | Start with a click | tried in a clean Debian container, without a desktop | not yet on a real Windows | only its syntax was checked |
 | Real phone with this package | not yet | not yet | not yet |
 | Real Codex or Hermes turn with this package | not yet | not yet | not yet |
@@ -122,6 +122,7 @@ If you want one finished app for coding from your phone, look at Happy, HAPI, Cl
 - [Coding sessions with Codex or Hermes](docs/workers.md)
 - [Settings page](docs/setup-ui.md)
 - [Security model and reporting a problem](SECURITY.md)
+- [Privacy: what stays on your computer and what leaves it](PRIVACY.md)
 - [Contributing](CONTRIBUTING.md) and [changes](CHANGELOG.md)
 
 Tests, in an activated environment. They take two to three minutes and need no accounts:
@@ -134,3 +135,5 @@ python -m pytest -q
 ## Credits and license
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). The passkey part follows the design of [Claude Voice](https://github.com/roykollensvendsen/claude-voice) by Roy Kollen Svendsen and contributors. [NOTICE.md](NOTICE.md) has the details. This is an independent project, not connected to the makers of the tools it works with.
+
+<!-- mcp-name: io.github.FriedrichHi/voice-broker -->

@@ -78,6 +78,16 @@ Every setting has one line that says what it does. The i beside it says more, an
 
 For another folder or phone connection set up a new profile: `voice-desktop --profile FOLDER init`, then `voice-desktop --profile FOLDER settings`, with the full path of a folder that doesn't exist yet. Only one of them can run at a time.
 
+## If the access token can't be read any more, or you want a new one
+
+On Windows the access token is encrypted for your user account. Windows can't open it any more if, for example, somebody else reset the password of that account, or if you copied the settings folder to another computer. Then Voice Broker doesn't start and says so.
+
+1. Stop Voice Broker. Make a new token on your ntfy server, for the user who may only write to the topic, and delete the old one there.
+2. Open the settings folder: **What runs and where**, then **Open folder** beside **Settings and records**. Open the file `ntfy-token` with a text editor, replace everything in it with the new token, and save it.
+3. Start Voice Broker again. On Windows it then tries to have the file encrypted. **What runs and where** says whether that worked.
+
+A version from before this was added (30 December 2026) can't read the encrypted file, and its messages don't reach your phone. So don't use an old and a new installation in turn with the same settings folder. If you go back to an old one, save a new token as above. It stays readable then. A newer version tries to have it encrypted again.
+
 ## If a settings file is damaged
 
 Voice Broker never overwrites a file it can't read. Stop it, move its settings folder to another place and start again. You then set up your phone anew. The old folder still has your records.

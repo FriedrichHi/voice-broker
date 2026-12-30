@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+PackageIdentifier: FriedrichHirler.VoiceBroker
+PackageVersion: @WINDOWS_VERSION@
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.0.0
+InstallerType: inno
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+# Voice Broker doesn't run as administrator. After an update from such a terminal it would stay off.
+ElevationRequirement: elevationProhibited
+# With 7 the installer said no before it installed anything. Nearly always something of Voice Broker is in use, and the
+# page behind the link names the other reasons. With 9 the new version could not take its place.
+ExpectedReturnCodes:
+- InstallerReturnCode: 7
+  ReturnResponse: packageInUse
+  ReturnResponseUrl: https://github.com/FriedrichHi/voice-broker/blob/main/docs/desktop.md#when-winget-says-that-it-failed
+- InstallerReturnCode: 9
+  ReturnResponse: custom
+  ReturnResponseUrl: https://github.com/FriedrichHi/voice-broker/blob/main/docs/desktop.md#when-winget-says-that-it-failed
+# Inno Setup registers the program under its AppId and this ending. The AppId never changes.
+ProductCode: '{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1'
+ReleaseDate: @DATE@
+Installers:
+- Architecture: x64
+  InstallerUrl: @FILE@
+  InstallerSha256: @SHA256@
+ManifestType: installer
+ManifestVersion: 1.28.0
