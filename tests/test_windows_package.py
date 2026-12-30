@@ -2,6 +2,7 @@
 from contextlib import closing
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -307,3 +308,49 @@ def test_the_page_changes_nothing_while_the_installer_works(root, monkeypatch):
         with pytest.raises(dashboard.Problem, match="installed, updated or removed"):
             panel.act({"op": op})
     assert panel.act({"op": "status"})["online"] is False
+
+
+# -- the entries for winget and the MCP registry --------------------------------------------------------
+
+def winget():
+    spec = importlib.util.spec_from_file_location("winget_entry", BASE / "packaging/winget/entry.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_winget_entry_is_filled_in_from_the_released_file():
+    program = b"MZ made up"
+    files = winget().entry("0.2.0b3", program, "2027-02-03")
+    assert len(files) == 3 and not any(re.search(r"@[A-Z_0-9]+@", text) for text in files.values())
+    assert all("\nPackageVersion: 0.2.0.33\n" in text for text in files.values())
+    installer = files["FriedrichHirler.VoiceBroker.installer.yaml"]
+    assert "/releases/download/v0.2.0b3/VoiceBroker-0.2.0b3-Setup.exe\n" in installer
+    assert f"InstallerSha256: {hashlib.sha256(program).hexdigest().upper()}\n" in installer
+    assert "\nReleaseDate: 2027-02-03\n" in installer
+    with pytest.raises(SystemExit):
+        winget().entry("0.2.0b3", b"<!DOCTYPE html>", "2027-02-03")
+
+
+def test_the_winget_entry_says_what_the_installer_does():
+    entry = (BASE / "packaging/winget/FriedrichHirler.VoiceBroker.installer.yaml").read_text(encoding="utf-8")
+    locale = (BASE / "packaging/winget/FriedrichHirler.VoiceBroker.locale.en-US.yaml").read_text(encoding="utf-8")
+    script = (WINDOWS / "voice-broker.iss").read_text(encoding="utf-8")
+    product = re.search(r"^AppId=\{(\{[0-9A-F-]+\})$", script, re.M)[1] + "_is1"
+    assert f"ProductCode: '{product}'" in entry
+    assert "PrivilegesRequired=lowest" in script and "\nScope: user\n" in entry
+    assert "OutputBaseFilename=VoiceBroker-{#Version}-Setup" in script and "/VoiceBroker-@VERSION@-Setup.exe" in entry
+    # 7 is Inno Setup's own number for a no from PrepareToInstall.
+    assert "InstallerReturnCode: " + re.search(r"NOT_FINISHED = (\d+);", script)[1] in entry
+    publisher = re.search(r"^AppPublisher=(.+)$", script, re.M)[1]
+    assert f"\nPublisher: {publisher}\n" in locale and "\nPackageName: Voice Broker\n" in locale
+    guide = (BASE / "docs/desktop.md").read_text(encoding="utf-8")
+    assert "## When winget says that it failed\n" in guide and entry.count("#when-winget-says-that-it-failed") == 2
+
+
+def test_the_registry_entry_fits_the_package():
+    server = json.loads((BASE / "packaging/mcp/server.json").read_text(encoding="utf-8"))
+    package = tomllib.loads((BASE / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert {server["version"], *(p["version"] for p in server["packages"])} == {package["version"]}
+    assert {p["identifier"] for p in server["packages"]} == {package["name"]}
+    assert f"<!-- mcp-name: {server['name']} -->" in (BASE / "README.md").read_text(encoding="utf-8")

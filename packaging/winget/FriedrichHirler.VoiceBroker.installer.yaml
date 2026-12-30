@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: FriedrichHirler.VoiceBroker
-PackageVersion: 0.1.0.7
+PackageVersion: @WINDOWS_VERSION@
 Platform:
 - Windows.Desktop
 MinimumOSVersion: 10.0.0.0
@@ -11,12 +11,23 @@ InstallModes:
 - silent
 - silentWithProgress
 UpgradeBehavior: install
+# Voice Broker doesn't run as administrator. After an update from such a terminal it would stay off.
+ElevationRequirement: elevationProhibited
+# The installer says no with 7 before it changes anything, mostly because an agent is working. After 9 the version from
+# before is back.
+ExpectedReturnCodes:
+- InstallerReturnCode: 7
+  ReturnResponse: packageInUse
+  ReturnResponseUrl: https://github.com/FriedrichHi/voice-broker/blob/main/docs/desktop.md#when-winget-says-that-it-failed
+- InstallerReturnCode: 9
+  ReturnResponse: custom
+  ReturnResponseUrl: https://github.com/FriedrichHi/voice-broker/blob/main/docs/desktop.md#when-winget-says-that-it-failed
 # Inno Setup registers the program under its AppId and this ending. The AppId never changes.
 ProductCode: '{71B5396C-F43C-4AFA-B969-69C9CAD3D5D2}_is1'
+ReleaseDate: @DATE@
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/FriedrichHi/voice-broker/releases/download/v0.1.0a7/VoiceBroker-0.1.0a7-Setup.exe
-  # There is no release yet. Put the checksum of the released file here, never submit the zeros.
-  InstallerSha256: '0000000000000000000000000000000000000000000000000000000000000000'
+  InstallerUrl: https://github.com/FriedrichHi/voice-broker/releases/download/v@VERSION@/VoiceBroker-@VERSION@-Setup.exe
+  InstallerSha256: @SHA256@
 ManifestType: installer
 ManifestVersion: 1.28.0

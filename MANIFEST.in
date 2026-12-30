@@ -1,4 +1,4 @@
-include README.md SECURITY.md NOTICE.md LICENSE CONTRIBUTING.md CHANGELOG.md
+include README.md SECURITY.md PRIVACY.md NOTICE.md LICENSE CONTRIBUTING.md CHANGELOG.md
 recursive-include docs *.md *.svg
 recursive-include examples *.toml
 recursive-include desktop *.ps1 *.command *.sh

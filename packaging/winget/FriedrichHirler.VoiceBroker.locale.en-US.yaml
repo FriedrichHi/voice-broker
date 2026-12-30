@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: FriedrichHirler.VoiceBroker
-PackageVersion: 0.1.0.7
+PackageVersion: @WINDOWS_VERSION@
 PackageLocale: en-US
 Publisher: Friedrich Hirler
 PublisherUrl: https://github.com/FriedrichHi
@@ -24,6 +24,6 @@ Tags:
 - human-in-the-loop
 - mcp
 - ntfy
-ReleaseNotesUrl: https://github.com/FriedrichHi/voice-broker/blob/main/CHANGELOG.md
+ReleaseNotesUrl: https://github.com/FriedrichHi/voice-broker/releases/tag/v@VERSION@
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0

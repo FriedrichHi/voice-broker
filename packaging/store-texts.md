@@ -27,7 +27,7 @@ Says what the program does today. Read it again before each release.
 
 - Privacy page: https://github.com/FriedrichHi/voice-broker/blob/main/PRIVACY.md
 - Does the maker collect data? No. The maker runs no server and no account.
-- Does it send data to others? Yes, to what the user connects: the assistant, their ntfy server, the private web address of the approval page, and the coding agent with the company behind it. ntfy may use Google's, Apple's or ntfy.sh's services to deliver. Codex reports its use to OpenAI by default.
+- Does it send data to others? Yes, to what the user connects: the assistant, their ntfy server, the private web address of the approval page, and the coding agent with the company behind it. ntfy may use Google's, Apple's or ntfy.sh's services to deliver. Codex' own usage reports are switched off for the sessions Voice Broker starts or continues.
 - Does it store personal information? Yes, on the computer and not encrypted by the program: requests, decisions with the network address they came from, questions and answers.
 
 ## Age rating answers
@@ -36,6 +36,12 @@ For what the program itself contains: no violence, no sexual content, no strong 
 
 ## For testers
 
-The program can be tried without a phone, an agent or an account: `python -m voice_broker.demo` plays a few requests with a simulated phone, and the settings page opens without any of them.
+The program can be tried without a phone, an agent or an account. Open "Voice Broker" from the Start menu: the settings page opens without any of them. A few requests with a simulated phone, in PowerShell:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Voice Broker\program\python\python.exe" -I -m voice_broker.demo
+```
+
+It has to be an ordinary PowerShell window. Voice Broker doesn't run as administrator.
 
 **Microsoft Store, if it ever goes there:** a full-trust MSIX package needs the permission `runFullTrust`. Reason to give: it is a normal desktop program that starts the coding agents the user has installed, and works in the folder the user has chosen. What the program depends on has to stand at the beginning of the description (policy 10.2.4). The list there is for an installer that brings its own Python.
