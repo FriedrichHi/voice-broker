@@ -31,6 +31,7 @@ LEVELS = {
     "levelRead": FREE, "levelList": FREE,
     "levelWindow": ["tap", "passkey"],      # a window for nothing would make every other level nothing
 }
+COVERED = ("levelStart", "levelMessage", "levelEnd")     # what a window can stand for, as far as it takes a tap
 LATER = {
     **LEVELS,
     "waiting": [3, 1, 2, 5, 10],
@@ -140,7 +141,7 @@ def preview(text, current):
 
 def instructions(values):
     v = validate(values)
-    minutes = min(v["ceiling"], v["window"])
+    minutes = min(v["ceiling"], v["window"]) if any(v[k] == "tap" for k in COVERED) else 0
     lines = [
         f'Use {v["speech"]} spoken answers. Report progress at {v["progress"]} intervals.',
         f'Prefer {v["preferred"]} if available and authorized.' if v["preferred"] != "ask" else

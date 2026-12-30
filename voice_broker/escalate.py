@@ -90,6 +90,7 @@ class Escalator:
         the audit)."""
         cfg = self.load_config()
         now = self.clock()
+        self.store.cancel_outdated(cfg.policy_version)      # nobody could approve those, so nobody is reminded
         waiting = self.store.waiting(now)
         ids = {r["id"] for r in waiting}
         self._announced = {k: v for k, v in self._announced.items() if k in ids}

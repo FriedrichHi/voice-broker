@@ -387,9 +387,10 @@ def _action_plan(cfg: Config, name: str, command: Any = None) -> Plan:
 def certain_session(values: dict[str, str], action: str = "") -> str | None:
     """The session a resolved line names, when the line has the plain form that names it for
     certain (CERTAIN_SESSION_LINE, or MANAGED_LINE of the same agent); None for any other line, or none."""
-    if action.endswith(("_codex_session", "_hermes_session")):
-        managed = MANAGED_LINE.fullmatch(values.get(RESOLVED, ""))
-        return managed.group(2) if managed and action.endswith(f"_{managed.group(1)}_session") else None
+    for agent in ("codex", "hermes"):
+        if action.endswith((f"_{agent}_session", f".read_{agent}_answer", f".read_{agent}_transcript")):
+            managed = MANAGED_LINE.fullmatch(values.get(RESOLVED, ""))
+            return managed.group(2) if managed and managed.group(1) == agent else None
     line = CERTAIN_SESSION_LINE.fullmatch(values.get(RESOLVED, ""))
     return line.group(1) if line and len(line.group(1)) <= CERTAIN_NAME_CHARS else None
 
@@ -440,7 +441,7 @@ def token_hash(token: str) -> str:
 def transport_of(cfg: Config) -> tuple[str, ...]:
     """The settings the running notifier, phone endpoint and passkey page were built from."""
     return (cfg.ntfy_url, cfg.ntfy_topic, str(cfg.ntfy_token_file), cfg.approval_url, cfg.passkey_url, cfg.rp_id,
-            cfg.listen)
+            cfg.listen, str(cfg.request_priority))
 
 
 class Broker:
@@ -697,6 +698,7 @@ class Broker:
             return self._refuse(requester, "too many requests in the last hour")
         if plan.tier == "C" and not (self.passkeys and self.passkeys.registered()):
             return self._refuse(requester, "fingerprint approval isn't set up yet (no passkey registered)")
+        self.drop_outdated(cfg)
         if plan.tier in ("B", "C") and self.store.count_pending(now) >= cfg.max_pending:
             return self._refuse(requester, "too many requests are already waiting for approval")
         record = self._record(cfg, plan, requester, now, idem)
@@ -711,6 +713,12 @@ class Broker:
                          target=plan.target, tier=plan.tier, command=plan.command, requester=record["requester"],
                          canonical_hash=record["canonical_hash"])
         return {"record": self.store.get(record["id"]), "token": token}
+
+    def drop_outdated(self, cfg: Config) -> None:
+        """A request made under other settings can't be approved any more, so it takes up no place and reminds nobody."""
+        cancelled = self.store.cancel_outdated(cfg.policy_version)
+        if cancelled:
+            self._safe_audit("cancelled", count=cancelled, reason="the settings changed while they were waiting")
 
     def _record(self, cfg: Config, plan: Plan, requester: str, now: float, idem: str | None) -> dict[str, Any]:
         rec = {"id": uuid.uuid4().hex, "kind": plan.kind, "target": plan.target, "command": plan.command,

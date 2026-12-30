@@ -41,9 +41,9 @@ delete = "C"
 pay = "C"
 ```
 
-These are the starting values, so you can leave the table out. An action that names its own `tier` keeps it. That way you decide once for everything that deletes, for example, and a new action that you forgot to give a level needs your passkey.
+These are the starting values, so you can leave the table out. An action that names its own `tier` keeps it. That way you decide once for everything that deletes, for example, and a new action that you forgot to give a level needs your passkey, unless you lower `other`.
 
-A lower level is your choice, and nothing is refused. Level A means that whoever steers your assistant can do it, as often as `max_instant_per_hour` allows. Level B means that one tap is enough, and everybody who can read your ntfy topic can give it. When it starts, the service says in one sentence each which marked actions and free commands need less than your passkey, and which of them a window can cover.
+A lower level is your choice, and nothing is refused. Level A means that whoever steers your assistant can do it, as often as `max_instant_per_hour` allows. Level B means that one tap is enough, and everybody who can read your ntfy topic can give it. When it starts, the service says in one sentence each which free commands, marked actions and actions without a level of their own need less than your passkey, and which of them a window can cover.
 
 ## A window
 

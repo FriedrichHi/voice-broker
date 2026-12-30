@@ -127,6 +127,7 @@ class Action:
     # What the page says after an approval that went well: what runs now, and how to stop it.
     after: str = ""
     kind: str = ""      # one of KINDS, or empty
+    inherited: bool = False     # it names no tier, so it has the one under [levels]
     notes: tuple[tuple[str, str, str], ...] = ()
 
 
@@ -292,11 +293,12 @@ def _levels(t: Any) -> dict[str, str]:
 
 
 def looser(cfg: Config) -> list[str]:
-    """One plain sentence for each marked action and free command that takes less than the passkey. It is the
-    owner's choice, so nothing is refused."""
-    said = [f"{a.name} {KINDS[a.kind]} and {LOOSE[a.tier]}." for a in cfg.actions.values() if a.kind and a.tier in LOOSE]
+    """One plain sentence for each action that is marked or names no level, and each free command, that takes
+    less than the passkey. It is the owner's choice, so nothing is refused."""
+    said = [f"{a.name} {KINDS[a.kind] if a.kind else 'names no level of its own'} and {LOOSE[a.tier]}."
+            for a in cfg.actions.values() if (a.kind or a.inherited) and a.tier in LOOSE]
     covered = {name for a in cfg.actions.values() for name in a.window}
-    said += [f"{a.name} {KINDS[a.kind]}, and a window can cover it, so one tap can allow it many times."
+    said += [f"{a.name} {KINDS[a.kind]}, and a window can cover it. In one, it does not ask each time."
              for a in cfg.actions.values() if a.kind and a.name in covered]
     return said + [f"The free command {f.kind} can run anything on {f.host} and {LOOSE[f.tier]}." for f in cfg.free.values() if f.tier in LOOSE]
 
@@ -426,12 +428,12 @@ def _action(name: str, t: dict[str, Any], hosts: dict[str, Host],
     if not isinstance(after, str) or len(after) > MAX_SAYS_CHARS or not after.isprintable():
         raise ConfigError(f"actions.{name}.after must be one line of at most {MAX_SAYS_CHARS} characters")
     kind = t.get("kind", "")
-    if "kind" in t and kind not in KINDS:
+    if "kind" in t and not (isinstance(kind, str) and kind in KINDS):
         raise ConfigError(f"actions.{name}.kind must be one of {tuple(KINDS)}")
     tier = _tier(t, f"actions.{name}") if "tier" in t else levels[kind or OTHER]
     return Action(name, tier, tuple(argv), host, str(t.get("description", "")), params,
                   tuple(resolve), own_tap=own_tap, stdin=stdin,
-                  says=says, label=label, after=after, notes=notes, kind=kind)
+                  says=says, label=label, after=after, notes=notes, kind=kind, inherited="tier" not in t)
 
 
 MAX_SAYS_CHARS, MAX_LABEL_CHARS, MAX_NOTE_CHARS = 300, 80, 300

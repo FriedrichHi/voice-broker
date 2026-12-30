@@ -100,13 +100,13 @@ def folder_words(workspace):
     return f"the folder “{name}”" if re.fullmatch(r"\w[\w .-]{0,39}", name) else "your project folder"
 
 
-def words(agent, workspace, clear=False):
+def words(agent, workspace, clear=False, prefs=workflow.DEFAULTS):
     """What the phone says for each command: the title, the sentence, what runs once it is approved, and the
     description. The exact request always comes with them."""
     who, where = NAMES[agent], folder_words(workspace)
     look = "Your assistant can tell you how it is going."
     stop = (f"Your assistant can tell you whether it did, and how it is going. To stop {who}, ask it to interrupt "
-            "this session. That comes to your phone, too.")
+            "this session." + (" That comes to your phone, too." if prefs["levelInterrupt"] != "nothing" else ""))
     return {
         "list": dict(label=f"List the {who} sessions", says=f"Tell your assistant which {who} sessions there are.",
                      description=f"List the {who} sessions. They work in {workspace}."),
@@ -124,11 +124,11 @@ def words(agent, workspace, clear=False):
                           says=f"Interrupt {{target}}, a {who} session. It is told to stop what it is doing right now.",
                           after=f"The session is told to stop. It stays, so you can send it another message later. {look}",
                           description=f"Interrupt a {who} session. It works in {workspace}."),
-        "answer": dict(label=f"Read an answer of {{session}} ({who})",
-                       says=f"Let your assistant read the last answer of {{session}}, a {who} session, part {{part}}.",
+        "answer": dict(label=f"Read an answer of {{target}} ({who})",
+                       says=f"Let your assistant read the last answer of {{target}}, a {who} session, part {{part}}.",
                        description=f"Read the last answer of a {who} session. It works in {workspace}."),
-        "transcript": dict(label=f"Read all of {{session}} ({who})",
-                           says=f"Let your assistant read the questions and answers of {{session}}, a {who} session, part {{part}}.",
+        "transcript": dict(label=f"Read all of {{target}} ({who})",
+                           says=f"Let your assistant read the questions and answers of {{target}}, a {who} session, part {{part}}.",
                            description=f"Read all of a {who} session. It works in {workspace}."),
     }
 
@@ -146,7 +146,7 @@ def actions(agents, workspace, clear=False, prefs=workflow.DEFAULTS):
         if agent not in ("codex", "hermes"):
             raise Said("Unknown desktop agent")
 
-        said = words(agent, workspace, clear)
+        said = words(agent, workspace, clear, prefs)
 
         def add(name, cmd, args=(), params=None, resolve=None):
             key = "worker." + name.format(agent)
@@ -165,9 +165,14 @@ def actions(agents, workspace, clear=False, prefs=workflow.DEFAULTS):
             {"session": "session", "text": "text"}, "message")
         add("end_{}_session", "end", ["{resolved}"], {"session": "session"}, "end")
         add("interrupt_{}_session", "interrupt", ["{resolved}"], {"session": "session"}, "interrupt")
+        # A read that waits for an approval belongs to the session that was found, not to a later one of that name.
+        asked = needs["answer"] != "A"
+        if not asked:
+            for part in ("answer", "transcript"):
+                said[part] = {"description": said[part]["description"]}
         for part in ("answer", "transcript"):
-            add("read_{}_" + part, part, ["{session}", "{part}"],
-                {"session": "session", "part": "number"})
+            add("read_{}_" + part, part, ["{resolved}" if asked else "{session}", "{part}"],
+                {"session": "session", "part": "number"}, "read" if asked else None)
     if covered:         # with nothing that takes a tap, there is nothing a window could allow
         table["worker.window"] = dict(tier=TIERS[prefs["levelWindow"]], params={"minutes": "minutes", "sessions": "sessions"},
                                       max_minutes=120, window=covered,

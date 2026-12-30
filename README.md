@@ -63,7 +63,7 @@ Two more things make this usable for longer work:
 **On Windows, macOS or a Linux desktop: the settings page.** No policy file to write.
 
 - Once, when you connect your phone: Codex, Hermes or both, one repository folder, your ntfy server and topic, and the address of the approval page.
-- Whenever you like, with the broker stopped: switch a connected agent on or off, how long a window may be (none, or 10 to 120 minutes), whether it has to name its sessions, how long a request waits for you, how many may ask you in an hour, how loud each kind of notification is, reminders, quiet hours, and how long records are kept.
+- Whenever you like (saving restarts the broker if it runs, and cancels what is waiting): switch a connected agent on or off, how long a window may be (none, or 10 to 120 minutes), whether it has to name its sessions, how long a request waits for you, how many may ask you in an hour, how loud each kind of notification is, reminders, quiet hours, and how long records are kept.
 
 **You choose what each action needs:** nothing, a tap, or a tap and your passkey. It starts out like this: listing and reading sessions needs nothing. Starting, messaging, interrupting and ending one needs a tap, and so does opening a window. A window can't be set to nothing. Where a looser choice opens something up, the page says so in one sentence. You can't add your own actions either. To change the folder, the phone connection or which agents are connected, you set up a new profile.
 

@@ -127,9 +127,10 @@ def test_every_new_setting_reaches_the_broker(panel, tmp_path, monkeypatch):
     assert cfg.actions["worker.start_codex_session"].tier == "A" and cfg.actions["worker.read_codex_answer"].tier == "B"
     assert (cfg.max_pending, cfg.max_per_window, cfg.request_priority, cfg.nudge.priority) == (1, 10, 2, 3)
     assert cfg.policy_version != policy.load(panel.root, workflow.DEFAULTS).policy_version      # so windows and waiting requests end
+    line = sessions.line(dict(agent="codex", name="docs", gen="0" * 16, thread="-", folder=str(repo)))
     plan = core.build_plan(cfg, dict(kind="action", target="worker.read_codex_answer",
-                                     command=core.params_command(dict(session="docs", part="1"))))
-    assert plan.tier == "B" and "docs" in plan.label and "part 1" in plan.says and "worker." not in plan.label
+                                     command=core.params_command(dict(session="docs", part="1", resolved=line))))
+    assert plan.tier == "B" and "docs" in plan.label and "part 1" in plan.says and "worker." not in plan.label and plan.argv[1] == line
 
 
 def test_only_a_request_follows_its_loudness(tmp_path, monkeypatch):

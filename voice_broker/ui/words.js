@@ -47,8 +47,8 @@ const WORDS = {
   levelWindow: {
     ...LEVEL,
     name: "Open a permission window",
-    line: "For a while, what takes a tap above then runs without one.",
-    more: "A window covers starting, messaging and ending, as far as each of them takes a tap. What needs your passkey keeps asking. A window can't be opened without asking you.",
+    line: "For a while, starting, messaging and ending sessions then run without a tap each time.",
+    more: "A window counts only for those of the three that take a tap above. What needs your passkey keeps asking, and so do interrupting, reading and listing if you set them to ask. If none of the three takes a tap, there is no window. A window can't be opened without asking you.",
   },
   waiting: {
     name: "Requests that may wait at once",
@@ -79,7 +79,7 @@ const WORDS = {
   ceiling: {
     name: "Longest permission window",
     line: "No window can be open longer than this.",
-    more: "A permission window lets your assistant do for a while what takes a tap, without asking each time: start, message and end sessions. You open every window yourself, Voice Broker sends your phone a notice about each step, and Stop closes it. The safest choice is No windows: then each of these asks you every time.",
+    more: "A permission window lets your assistant do for a while what takes a tap, without asking each time: start, message and end sessions. You open every window yourself, Voice Broker sends your phone a notice about each step, and Stop closes it. The safest choice is No windows: then whatever takes a tap asks you every time. What you set to Nothing runs at once either way.",
     show: minutes,
     risk: { when: [60, 90, 120], text: "While a window is open, whoever controls your assistant can use it too. A shorter window keeps that time short." },
   },
@@ -97,7 +97,7 @@ const WORDS = {
   limit: {
     name: "Requests per hour",
     line: "Your assistant can ask for your yes at most this often in an hour.",
-    more: "This protects you from being flooded until you tap without reading. When the limit is reached, further requests that need your yes are refused. Reading and reminders are counted separately.",
+    more: "This protects you from being flooded until you tap without reading. When the limit is reached, further requests that need your yes are refused. What runs without asking you, and reminders, are counted separately.",
     show: (n) => n + " an hour",
   },
   retention: {

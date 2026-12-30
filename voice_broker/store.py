@@ -156,6 +156,12 @@ class Store:
             row = self._db.execute(f"SELECT {','.join(FIELDS)} FROM approvals WHERE idem_key=?", (key,)).fetchone()
         return dict(zip(FIELDS, row)) if row else None
 
+    def cancel_outdated(self, policy: str) -> int:
+        """Requests that wait although the settings they were made under are gone."""
+        with self._lock:
+            return self._db.execute("UPDATE approvals SET state=? WHERE state=? AND policy<>?",
+                                    (CANCELLED, PENDING, policy)).rowcount
+
     def cancel_pending(self) -> int:
         with self._lock:
             return self._db.execute("UPDATE approvals SET state=? WHERE state=?", (CANCELLED, PENDING)).rowcount

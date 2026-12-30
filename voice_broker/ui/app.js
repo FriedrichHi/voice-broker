@@ -242,7 +242,7 @@ function saveBar() {
   const n = s && !flow ? Object.keys(draft).filter((k) => draft[k] !== s.prefs[k]).length : 0;
   bar.hidden = !n;
   if (!n) return;
-  const html = `<div><strong>${n === 1 ? "1 change is" : n + " changes are"} not saved yet.</strong> <small>${s.online ? "Saving restarts Voice Broker. Open windows close." : ""}</small></div>${controls(button("reset", "Discard"), button("save", s.online ? "Save and restart" : "Save", "primary"))}`;
+  const html = `<div><strong>${n === 1 ? "1 change is" : n + " changes are"} not saved yet.</strong> <small>${s.online ? "Saving restarts Voice Broker. Open windows close and waiting requests are cancelled." : ""}</small></div>${controls(button("reset", "Discard"), button("save", s.online ? "Save and restart" : "Save", "primary"))}`;
   if (html !== barShown || !bar.firstChild) bar.innerHTML = barShown = html; // left alone while it says the same: somebody may be in it
 }
 
@@ -259,12 +259,22 @@ function textField(key, label, line, more, extra = "") {
   const value = key === "secret" ? secret : setup[key];
   return `<div class="field" data-field="${key}"><div class="name"><label for="in-${key}">${label}</label>${open}</div><p id="line-${key}">${line}</p>${box}<input id="in-${key}" type="${key === "secret" ? "password" : "text"}" data-setup="${key}" value="${esc(value)}" aria-describedby="line-${key}" autocomplete="off" autocapitalize="off" spellcheck="false" ${extra}></div>`;
 }
+// What needs what, in words, from the saved settings.
+const DOES = { levelStart: "starting a session", levelMessage: "messaging a session", levelInterrupt: "interrupting a session", levelEnd: "ending a session", levelList: "listing the sessions", levelRead: "reading what sessions wrote", levelWindow: "opening a permission window" };
+const COVERED = ["levelStart", "levelMessage", "levelEnd"];
+const needing = (choice) => Object.keys(DOES).filter((k) => s.prefs[k] === choice).map((k) => DOES[k]).join(", ");
+const sentence = (text) => text[0].toUpperCase() + text.slice(1);
+const canWindow = (prefs) => prefs.ceiling > 0 && COVERED.some((k) => prefs[k] === "tap");
+const needsFacts = () =>
+  `<dt>Runs without asking you</dt><dd>Asking whether Voice Broker is there, reading requests with their text, also refused ones, closing windows${needing("nothing") ? ", " + needing("nothing") : ""}.</dd>` +
+  (needing("tap") ? `<dt>Takes your tap</dt><dd>${sentence(needing("tap"))}.${canWindow(s.prefs) ? " A permission window is a time you allow, in which starting, messaging and ending need not take a tap each time." : ""}</dd>` : "") +
+  (needing("passkey") ? `<dt>Takes your passkey</dt><dd>${sentence(needing("passkey"))}.</dd>` : "");
 const example = () => (s.platform === "win32" ? "C:\\Projects\\sample" : "/home/you/projects/sample");
 const flowScreens = {
   welcome: () => {
-    const [open, more] = info("what needs your yes", "<p>Starting, messaging, ending or interrupting a session needs your yes. What the session then does, it does without asking again.</p>");
+    const [open, more] = info("what needs your yes", `<dl class="facts">${needsFacts()}</dl><p>You can change this under Permissions. What a session does once it works, it does without asking again.</p>`);
     return `<h1 tabindex="-1">Ask in a chat.<br>Approve on your phone.<br>It gets done here.</h1>
-<p class="lead">Voice Broker is the part in the middle. It asks you before a coding session starts on this computer. ${open}</p>${more}
+<p class="lead">Voice Broker is the part in the middle. It asks you before something happens on this computer, as you choose. ${open}</p>${more}
 <div id="trouble"></div>${picture("on")}
 <section><h2>What you need</h2><p>Four things. The first is looked up for you, the other three you get yourself. If words like server and Git are new to you, do this together with somebody who knows them.</p>
 ${row("A coding agent and Git", `Codex or Hermes on this computer. The ChatGPT app or website alone isn't enough. Git keeps track of changes in your project folder.`, s.available.git && (s.available.codex || s.available.hermes) ? mark("Found", "good") : mark("Not found yet", "bad"))}
@@ -311,7 +321,7 @@ ${controls(button("step-choose", "Back"), button("phone-done", "Next", "primary"
 <dt>Who can approve</dt><dd>Everybody who can read the topic on your ntfy server. Allow only your phone to read it.</dd>
 <dt>Works while</dt><dd>This computer is switched on, awake and online.</dd>
 <dt>Starts by itself</dt><dd>${STARTS.includes(where?.autostart) ? "Yes, that is switched on already." : where?.autostart === "off" ? "Not unless you switch it on." : "This page can't tell. Look under What runs and where."}</dd>
-<dt>Runs without asking you</dt><dd>Asking whether Voice Broker is there, listing sessions, reading their questions and answers, reading requests with their text, also refused ones, and closing windows. Starting, messaging and ending take your tap, or a permission window: a time you allow with one tap, in which it need not ask each time. Interrupting always takes your tap.</dd></dl>
+${needsFacts()}</dl>
 ${progress()}
 ${busy ? (checks.at(-1)?.state === "running" ? "<p>The code is on its way.</p>" : controls(button("halt", "Stop checking"))) : controls(button("step-phone", "Back"), button("send", "Check and send a code", "primary"))}`;
   },
@@ -492,7 +502,7 @@ const pages = {
       title("Permissions", "What your assistant may do without asking each time, and how often it may ask. These settings are never copied to or from another computer.") +
       section("What each action needs", s.keys.length ? "" : `To choose your passkey, add one under ${link("phone", "Phone", "quiet")} first.`, settings("levelStart", "levelMessage", "levelInterrupt", "levelEnd", "levelRead", "levelList", "levelWindow")) +
       section("Always at once", "", "<p>Asking whether Voice Broker is there, reading requests with their text, also refused ones, and closing windows. These only look, or take permission away.</p>") +
-      section("Windows", "", settings("ceiling", "namesOnly", "windowSteps")) +
+      section("Windows", COVERED.some((k) => draft[k] === "tap") ? "" : "There are no windows now, because none of starting, messaging and ending takes a tap.", settings("ceiling", "namesOnly", "windowSteps")) +
       section("Requests", "", settings("expiry", "limit", "waiting")) +
       section("What is kept", "Two of three records can be shortened here. The audit file can't.", settings("retention", "history") + controls(link("where", "See all files")))
     );
@@ -827,7 +837,7 @@ async function act(id, seen = s?.stop) {
       !(await confirmAction("Keep requests for a shorter time?", "Older ones are deleted at the next start and can't be brought back.", "Shorten it", true))
     )
       return;
-    if (s.online && !(await confirmAction("Restart Voice Broker?", "The new settings count from the next start. Open windows close, sessions that are working go on. This takes a few seconds.", id === "save" ? "Save and restart" : "Use these and restart"))) return;
+    if (s.online && !(await confirmAction("Restart Voice Broker?", "The new settings count from the next start. Open windows close and waiting requests are cancelled. Sessions that are working go on. This takes a few seconds.", id === "save" ? "Save and restart" : "Use these and restart"))) return;
     const sent = { ...draft };
     const result = await api(id, { revision: s.revision, restart: s.online, ...(id === "save" ? { prefs: sent } : { text: profile }) });
     const later = Object.entries(draft).filter(([k, v]) => v !== sent[k]); // changed while it was being saved
