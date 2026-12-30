@@ -174,6 +174,12 @@ def quiet(log):
             sys.stderr, threading.excepthook = before, hook
 
 
+def phone_services(cfg, root):
+    notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url)
+    keys = Passkeys(root / "passkeys.db", cfg.rp_id, cfg.passkey_url) if cfg.rp_id else None
+    return notifier, keys
+
+
 def protect_token(cfg, log):
     """Before the first message goes out. Without the token no request reaches the phone, so the start fails then."""
     try:
@@ -185,12 +191,6 @@ def protect_token(cfg, log):
                       "folder. Then start again.", kept="Your settings are unchanged.", detail=type(exc).__name__) from None
     if not done:
         print("Windows couldn't encrypt the access token this time. It works as before, and the next start tries again.", file=log)
-
-
-def phone_services(cfg, root):
-    notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url)
-    keys = Passkeys(root / "passkeys.db", cfg.rp_id, cfg.passkey_url) if cfg.rp_id else None
-    return notifier, keys
 
 
 def serve(root):
