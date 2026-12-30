@@ -120,6 +120,21 @@ Windows uses a limited interactive [scheduled task](https://learn.microsoft.com/
 
 To uninstall, stop the broker, remove automatic startup and remove the two client entries. The runtime can then be removed from the VoiceBrokerRuntime directory. Keep the separate VoiceBroker profile private. It contains credentials, passkeys, request records and worker history. On Windows these directories are under LocalAppData. On Mac they are under Library/Application Support in your home directory. Neither installer removes any user data.
 
+## When winget says that it failed
+
+This is for the Windows installer, which isn't offered for download yet. When it says no, `winget` shows one of these two numbers, with a short reason and a link to this page. Other numbers can come from `winget`, Windows or the installer itself, for example when the disk is full.
+
+| Number | What happened | What to do |
+| --- | --- | --- |
+| 7 | It stopped before it installed anything. Nearly always an agent is working or something of Voice Broker is still running. Rarely it is a newer version, an installation in another folder, or other files in its folder. | Let agents finish and close Codex, Hermes and other assistants. Then try again. |
+| 9 | The new version was damaged or could not take its place. Normally the version from before is back, or, the first time, nothing is left. | Look at what your virus scanner says and close the assistants. Then try again. |
+
+If it fails again, download the installer from the release page and open it: it says in words what is in the way. If Voice Broker doesn't open afterwards, restart the computer and run the installer once more. It then puts the good version back in its place.
+
+Before it stops, the installer may already have closed the settings page and the connections of your assistants, so restart those. If Voice Broker ran, it is normally started again. Open it to make sure, and start it there if it is off. Your settings and records stay in every case.
+
+`winget` refuses in a terminal that runs as administrator. Voice Broker doesn't run that way, so after an update it would stay off. Use an ordinary terminal.
+
 ## Validation scope
 
 Run `py -3 -I tests/windows_install.py` from the extracted archive in a normal Windows terminal to exercise the installer, settings, two MCP clients and the desktop suite. This downloads dependencies into a temporary runtime, uses a disposable profile and leaves sign-in tasks alone. Allow several minutes. Use the actual machine for final testing. A sandbox that cannot open owner-only directories may fail before the broker starts.
