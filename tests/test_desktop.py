@@ -1,6 +1,7 @@
 """Portable acceptance tests. No accounts, phone notifications, live agents or startup changes."""
 import asyncio
-from contextlib import closing
+from contextlib import closing, contextmanager
+import io
 import json
 import os
 from pathlib import Path
@@ -8,8 +9,10 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import tomllib
+from types import SimpleNamespace
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -162,6 +165,224 @@ def test_stale_mail_is_never_replayed(root):
         assert db.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 0
 
 
+class Echo:
+    """Stands in for the broker behind the mailbox."""
+    def __init__(self, root):
+        self.stop_flag, self.asked = root / "STOP", 0
+
+    def catalogue(self):
+        self.asked += 1
+        return {"actions": ["one"]}
+
+
+@contextmanager
+def mailbox(root):
+    """The broker's end of the mailbox, in a thread."""
+    stop, broker = threading.Event(), Echo(root)
+    thread = threading.Thread(target=ipc.serve, args=(root, broker, stop), daemon=True)
+    thread.start()
+    try:
+        until = time.monotonic() + 15
+        while not ipc.call(root, {"op": "catalogue"}, timeout=1).get("actions"):
+            assert thread.is_alive() and time.monotonic() < until
+            time.sleep(.05)
+        yield broker
+    finally:
+        stop.set()
+        thread.join(30)
+        assert not thread.is_alive()
+
+
+class Watched:
+    """A mailbox connection that calls `before(sql)` first and reports statements that met a lock."""
+    def __init__(self, db, before, met):
+        self.db, self.before, self.met = db, before, met
+
+    def run(self, method, sql, *args):
+        self.before(sql)
+        try:
+            return method(sql, *args)
+        except sqlite3.OperationalError:
+            self.met(sql)
+            raise
+
+    def execute(self, sql, *args):
+        return self.run(self.db.execute, sql, *args)
+
+    def executescript(self, sql):
+        return self.run(self.db.executescript, sql)
+
+    def close(self):
+        self.db.close()
+
+
+def watch(monkeypatch, before=lambda sql: None, met=lambda sql: None):
+    real = ipc.connect
+    monkeypatch.setattr(ipc, "connect", lambda root: Watched(real(root), before, met))
+    monkeypatch.setattr(ipc, "MAX_AGE", 60)   # a slow test machine is not what these tests are about
+
+
+@contextmanager
+def locked_until(root, *events):
+    """Lock the mailbox, as a slow write does, until every event has happened."""
+    ready = threading.Event()
+
+    def hold():
+        with closing(sqlite3.connect(root / "inbox.db", timeout=30, isolation_level=None)) as db:
+            db.execute("BEGIN EXCLUSIVE")
+            ready.set()
+            for event in events:
+                event.wait(20)
+            db.execute("ROLLBACK")
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    assert ready.wait(30)
+    try:
+        yield
+    finally:
+        thread.join()
+
+
+def test_the_broker_outlives_a_locked_mailbox(root, monkeypatch):
+    gave_up = threading.Event()
+    watch(monkeypatch, met=lambda sql: gave_up.set())
+    with mailbox(root):
+        gave_up.clear()
+        with locked_until(root, gave_up):
+            assert gave_up.wait(20)
+        assert ipc.call(root, {"op": "catalogue"})["actions"] == ["one"]
+
+
+def test_a_request_waits_for_a_locked_mailbox(root, monkeypatch):
+    gave_up = threading.Event()
+    watch(monkeypatch, met=lambda sql: sql.startswith("INSERT INTO calls") and gave_up.set())
+    with mailbox(root) as broker:
+        gave_up.clear()
+        asked = broker.asked
+        with locked_until(root, gave_up):
+            assert ipc.call(root, {"op": "catalogue"}).get("actions") == ["one"]
+        assert gave_up.is_set() and broker.asked == asked + 1
+
+
+def test_an_answer_is_not_lost_while_the_mailbox_is_locked(root, monkeypatch):
+    """The lock comes after the request was taken: neither side may give up on the answer."""
+    taken, go, reader, writer = (threading.Event() for _ in range(4))
+
+    def met(sql):
+        if sql.startswith("SELECT answer"):
+            reader.set()
+        if sql.startswith("UPDATE calls SET answer"):
+            writer.set()
+
+    def catalogue(self):
+        taken.set()
+        assert go.wait(30)
+        return {"actions": ["one"]}
+
+    watch(monkeypatch, met=met)
+    answers = []
+    with mailbox(root):
+        monkeypatch.setattr(Echo, "catalogue", catalogue)
+        client = threading.Thread(target=lambda: answers.append(ipc.call(root, {"op": "catalogue"}, timeout=40)))
+        client.start()
+        assert taken.wait(30)
+        reader.clear()
+        writer.clear()
+        with locked_until(root, reader, writer):
+            go.set()
+        client.join(60)
+        assert reader.is_set() and writer.is_set()
+    assert answers and answers[0].get("actions") == ["one"]
+
+
+@pytest.mark.parametrize("error,code,told", [(sqlite3.OperationalError, sqlite3.SQLITE_BUSY, False),
+                                             (sqlite3.OperationalError, sqlite3.SQLITE_IOERR, True),
+                                             (sqlite3.DatabaseError, sqlite3.SQLITE_CORRUPT, True)])
+def test_an_answer_in_hand_counts_even_if_its_row_cannot_be_deleted(root, monkeypatch, capsys, error, code, told):
+    failed = []
+
+    def before(sql):
+        if sql.startswith("DELETE FROM calls WHERE ticket") and threading.current_thread() is threading.main_thread():
+            problem = error("made up for this test")
+            problem.sqlite_errorcode = code
+            failed.append(sql)
+            raise problem
+
+    with mailbox(root):
+        watch(monkeypatch, before=before)
+        assert ipc.call(root, {"op": "catalogue"}).get("actions") == ["one"]
+    assert failed and ("could not tidy up" in capsys.readouterr().err) is told
+
+
+def test_a_known_answer_survives_a_closed_error_stream(root, monkeypatch):
+    def before(sql):
+        if sql.startswith("DELETE FROM calls WHERE ticket") and threading.current_thread() is threading.main_thread():
+            raise sqlite3.DatabaseError("made up for this test")
+
+    closed = io.StringIO()
+    closed.close()
+    with mailbox(root):
+        watch(monkeypatch, before=before)
+        for stream in (closed, None):
+            with monkeypatch.context() as patch:
+                patch.setattr(sys, "stderr", stream)
+                answer = ipc.call(root, {"op": "catalogue"})
+            assert answer.get("actions") == ["one"]
+
+
+@pytest.mark.parametrize("message,said", [({"op": "request", "request": {"idempotency_key": "k"}}, "LATE"),
+                                          ({"op": "status", "id": "k"}, "LATE_QUESTION")])
+def test_what_is_taken_too_late_is_not_started_and_says_so(root, monkeypatch, message, said):
+    """The clock jumps while the broker takes the call from the mailbox."""
+    jump, asked = [0], []
+    armed = threading.Event()
+
+    def before(sql):
+        if armed.is_set() and sql.startswith("UPDATE calls SET body=NULL"):
+            armed.clear()
+            jump[0] = 20
+
+    watch(monkeypatch, before=before)
+    monkeypatch.setattr(ipc, "dispatch", lambda broker, body: asked.append(body) or {"actions": ["one"]})
+    monkeypatch.setattr(ipc, "time", SimpleNamespace(time=lambda: time.time() + jump[0], monotonic=time.monotonic,
+                                                     sleep=time.sleep))
+    with mailbox(root):
+        monkeypatch.setattr(ipc, "MAX_AGE", 10)   # shorter than the jump, and the broker keeps rows for 30 seconds
+        asked.clear()
+        armed.set()
+        answer = ipc.call(root, message)
+        assert not armed.is_set() and answer == getattr(ipc, said) and not asked
+    assert "nothing was done" in ipc.LATE["say"] and "nothing was done" not in ipc.LATE_QUESTION["say"]
+
+
+@pytest.mark.parametrize("start,setting_takes,tries", [(0, 0, 3), (0, .03, 3), (2.48, .03, 0), (2.5, 0, 0), (14, 0, 0)])
+def test_no_attempt_begins_after_the_time_is_up(monkeypatch, start, setting_takes, tries):
+    clock, waits, began, ended = [start], [], [], []
+
+    class Db:
+        def execute(self, sql):
+            clock[0] += setting_takes
+            waits.append(int(sql.rpartition("=")[2]) / 1000)
+
+    def step():
+        began.append(clock[0])
+        clock[0] += waits[-1]
+        ended.append(clock[0])
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        raise error
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(ipc, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    with pytest.raises(sqlite3.OperationalError if tries else TimeoutError):
+        ipc.when_free(Db(), 2.5, step)
+    assert len(began) == tries and all(at < 2.5 for at in began)
+    assert all(at <= 2.5 + setting_takes + .001 for at in ended)   # later only by the moment that setting the limit takes
+
+
 def test_two_clients_share_one_broker(root):
     from voice_broker import workflow
     workflow.save_private(root / "workflow.json", dict(workflow.DEFAULTS, window=90, ceiling=30))
@@ -248,6 +469,13 @@ def test_native_codex_sandbox():
             assert 'windows.sandbox="unelevated"' in argv
     finally:
         sessions.TOOLS = original
+
+
+def test_codex_sends_no_usage_reports(monkeypatch):
+    monkeypatch.setattr(sessions, "TOOLS", {"codex": sys.executable})
+    for thread in ("-", "0198c0de-0000-7000-8000-000000000001"):     # a new turn and a resumed one
+        argv = sessions.codex_command(thread, "/workspace")
+        assert argv[argv.index("analytics.enabled=false") - 1] == "-c"
 
 
 def test_private_profile_rejects_repo_inside_state(root):

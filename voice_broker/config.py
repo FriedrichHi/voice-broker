@@ -47,7 +47,7 @@ LIMITS = {
 }
 BROKER_KEYS = {"ssh_key", "known_hosts", "approval_url", "listen", "passkey_url", "rp_id", *LIMITS}
 ACTION_KEYS = {"tier", "argv", "host", "description", "params", "resolve", "own_tap", "stdin",
-               "says", "label", "notes"}
+               "says", "label", "after", "notes"}
 # Escalation: approvals left waiting unseen block work, so after these many
 # minutes of waiting one summary alert goes out again, loud enough to come through silent and do
 # not disturb. Empty turns it off.
@@ -117,6 +117,8 @@ class Action:
     # (param, "/model", "It also changes the default model for new sessions.").
     says: str = ""
     label: str = ""
+    # What the page says after an approval that went well: what runs now, and how to stop it.
+    after: str = ""
     notes: tuple[tuple[str, str, str], ...] = ()
 
 
@@ -391,9 +393,12 @@ def _action(name: str, t: dict[str, Any], hosts: dict[str, Host]) -> Action:
     if not isinstance(own_tap, bool):
         raise ConfigError(f"actions.{name}.own_tap must be true or false")
     says, label, notes = _plain_words(name, t, params, bool(resolve))
+    after = t.get("after", "")
+    if not isinstance(after, str) or len(after) > MAX_SAYS_CHARS or not after.isprintable():
+        raise ConfigError(f"actions.{name}.after must be one line of at most {MAX_SAYS_CHARS} characters")
     return Action(name, _tier(t, f"actions.{name}"), tuple(argv), host, str(t.get("description", "")), params,
                   tuple(resolve), own_tap=own_tap, stdin=stdin,
-                  says=says, label=label, notes=notes)
+                  says=says, label=label, after=after, notes=notes)
 
 
 MAX_SAYS_CHARS, MAX_LABEL_CHARS, MAX_NOTE_CHARS = 300, 80, 300

@@ -21,7 +21,7 @@ The broker gives an assistant access to your machines, within limits. The main r
 | **a login to your ntfy server that may publish** | send you fake notifications | make the broker accept them: it checks a one-time token |
 | **the network between phone and broker** | keep the approval page busy, so that Approve, Deny and Stop don't get through. With plain HTTP also: read a button and press it themselves | approve something, if you use HTTPS |
 | **the broker's account**, its policy file or its code | everything the broker can do | |
-| **your own user account on Windows or macOS** | everything, including the token and the history | |
+| **your own user account**, if you use the version with the settings page (Windows, macOS or Linux) | everything, including the token and the history | |
 | **an approved coding session** | everything its sandbox and its account allow: change files in its folder, use up model quota, write harmful code | use the broker's tools to approve something |
 
 ## What the broker does about it
@@ -32,6 +32,7 @@ The broker gives an assistant access to your machines, within limits. The main r
 - An approval belongs to one exact request, works once, expires after a few minutes and is void if the policy changed.
 - Text from the assistant is marked on the phone, line by line. Long lines are broken early, so that the mark isn't lost when the phone wraps them. With very large letters a phone can still wrap a line once more. The approval page also gives this text its own background. Hidden and look-alike blank characters are refused.
 - The Approve button is in the notification only if the text is short. Longer text is approved on the page that shows all of it.
+- That page keeps three things apart: what Voice Broker says, the text from the chat in a box of its own, and the exact request under **Details**. Details are open from the start for passkey requests, windows, free commands and actions on another machine, and whenever the plain sentence doesn't name every value that isn't free text. Each free text has its own box above them. A free command only stands in Details, marked line by line. The buttons come after all of it.
 - With the Linux service: a setting in the policy file that the broker doesn't know, or a limit far out of range, keeps it from starting.
 - A window only covers the level B actions listed for it. It never covers level C or other windows. It ends on time, on Stop, on a restart and when the policy changes.
 - If the notice about an action inside a window can't be sent, the action doesn't run.
@@ -50,9 +51,9 @@ The broker gives an assistant access to your machines, within limits. The main r
 
 ## Setting it up safely
 
-**Linux.** Use separate accounts for the assistant's MCP server, the broker and the worker. The policy file belongs to the administrator. Keep SSH host key checking on. Give the worker its own account on a machine without anything valuable, and one disposable repository.
+**Linux service.** Use separate accounts for the assistant's MCP server, the broker and the worker. The policy file belongs to the administrator. Keep SSH host key checking on. Give the worker its own account on a machine without anything valuable, and one disposable repository.
 
-**Windows and macOS.** The profile folder is the boundary. Use an account without administrator rights, keep the folder off synced or shared storage, and keep it outside the repository your sessions work in. The settings page only listens on this computer, needs the secret from its private start file and can't approve anything. Never forward its port.
+**The version with the settings page, on Windows, macOS or Linux.** The profile folder is the boundary. It runs under your own account, so any program you start there can reach it. Use an account without administrator rights, keep the folder off synced or shared storage, and keep it outside the repository your sessions work in. The settings page only listens on this computer, needs the secret from its private start file and can't approve anything. Never forward its port.
 
 **Phone.** Run ntfy with accounts and deny anonymous access. The phone gets a login that can only read the topic, the broker a token that can only write to it. A random topic name on a public server is not enough. Put the approval page behind HTTPS on a private network, and switch off request logging in the proxy.
 

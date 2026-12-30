@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import sys
 import threading
 import time
 import urllib.error
@@ -25,6 +26,8 @@ from voice_broker.server import decide_handler, dispatch
 
 from test_broker import Clock, FakeNotifier, FakeRunner, wait_settled
 from test_params import PARAM_TOML, act
+
+service = pytest.mark.skipif(sys.platform != "linux", reason="Only the Linux service does this")
 
 LAPTOP_TEXT_TOML = PARAM_TOML + """
 [actions."laptop.say"]
@@ -133,6 +136,7 @@ def test_an_error_after_the_program_started_is_an_unknown_outcome_even_if_it_is_
     assert "failed before running" not in done["say"]
 
 
+@service
 def test_the_real_runner_tells_a_failed_start_from_a_failure_after_the_start(tmp_path, monkeypatch):
     from voice_broker import runner as runner_module
 
@@ -272,6 +276,7 @@ def test_the_journal_copy_never_carries_the_words_of_a_request(tmp_path):
     assert approved["source"] == "192.0.2.7" and requested["target"] == "home.message"
 
 
+@service
 def test_passkey_tools_copy_their_events_to_the_system_log(tmp_path, monkeypatch):
     import syslog
 
@@ -364,6 +369,7 @@ def test_a_command_too_long_for_the_windows_command_line_is_still_refused():
         powershell_encoded("Write-Output '" + "x" * MAX_WINDOWS_COMMAND_CHARS + "'")
 
 
+@service
 def test_the_subprocess_runner_sends_the_input_and_closes_it(tmp_path):
     big = b"x" * 300_000 + b"\n"  # more than a pipe holds, while the program also writes
     script = "import sys; d = sys.stdin.buffer.read(); print(len(d)); sys.stdout.write('y' * 200000)"
@@ -373,6 +379,7 @@ def test_the_subprocess_runner_sends_the_input_and_closes_it(tmp_path):
     assert nothing.output.strip() == "0"
 
 
+@service
 def test_input_the_program_never_reads_neither_blocks_a_timeout_nor_breaks_the_runner():
     big = b"x" * 300_000  # more than a pipe holds
     start = time.monotonic()

@@ -175,6 +175,28 @@ def overview(state):
     ]
 
 
+def working(state):
+    """Whether a turn runs there or is about to. What can't be read counts as one."""
+    try:
+        state.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        locks = [name for name in os.listdir(state) if name.startswith("turn-") and name.endswith(".lock")]
+        if any(leased(name[len("turn-"):-len(".lock")], state) is not False for name in locks):
+            return True
+        if not (state / "sessions.db").exists():
+            return False
+        with closing(sqlite3.connect((state / "sessions.db").as_uri() + "?mode=ro", uri=True, timeout=.5)) as db:
+            db.row_factory = sqlite3.Row
+            rows = [dict(row) for row in db.execute("SELECT * FROM sessions")]
+        return any(s["status"] in BUSY and not vanished({"launched": 0, **s}, state) for s in rows)
+    except (OSError, sqlite3.Error):
+        return True
+
+
 # -- a turn's programs ---------------------------------------------------------------------------
 
 
@@ -587,6 +609,9 @@ def codex_command(thread, folder):
         "--ignore-rules",
         "--ignore-user-config",
         *(part for key in off for part in ("--disable", key)),
+        # Codex sends usage reports unless told otherwise, and --ignore-user-config drops the owner's own "no".
+        "-c",
+        "analytics.enabled=false",
         "-c",
         'sandbox_mode="workspace-write"',
         "-c",
