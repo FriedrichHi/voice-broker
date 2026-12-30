@@ -485,7 +485,7 @@ class Panel:
         elif op == "check":
             return self.check(body)
         elif op == "where":
-            return dict(places=places(root), token=sealed.encrypted(root / "ntfy-token"), autostart=autostart.state(root), port=policy.LISTEN.rpartition(":")[2])
+            return dict(places=places(root), token=sealed.state(root / "ntfy-token"), autostart=autostart.state(root), port=policy.LISTEN.rpartition(":")[2])
         elif op == "log":
             try:
                 return dict(text=log_end(root, LOG_SHOWN))

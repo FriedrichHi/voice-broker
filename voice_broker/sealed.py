@@ -8,11 +8,13 @@ import base64
 import ctypes
 from ctypes import wintypes
 import os
+import time
 
 from voice_broker import workflow
 
 ENCRYPTS = os.name == "nt"
 MARK = "windows-dpapi-1:"       # what an encrypted file begins with; the rest is base64
+TRIES, PAUSE = 20, .05        # Windows doesn't replace a file that somebody is reading this very moment
 NO_QUESTIONS = 1                # CRYPTPROTECT_UI_FORBIDDEN: fail instead of showing a window
 
 
@@ -53,15 +55,17 @@ def closed(token):
 def opened(text):
     """The token in the text of a file, encrypted or, from an earlier version or another system, not."""
     if not text.startswith(MARK):
-        if not text.strip():
-            raise Unreadable("empty")
-        return text.strip()
-    if not ENCRYPTS:
+        token = text.strip()
+    elif not ENCRYPTS:
         raise Unreadable("encrypted by Windows")
-    try:
-        return _windows("CryptUnprotectData", base64.b64decode(text[len(MARK):].strip(), validate=True)).decode()
-    except ValueError:              # damaged; the error itself would quote it
-        raise Unreadable("damaged") from None
+    else:
+        try:
+            token = _windows("CryptUnprotectData", base64.b64decode(text[len(MARK):].strip(), validate=True)).decode()
+        except ValueError:          # damaged; the error itself would quote it
+            raise Unreadable("damaged") from None
+    if not token or not token.isascii() or not token.isprintable():     # two lines, for example: the error about
+        raise Unreadable("not a token")                                 # such a header would quote it, too
+    return token
 
 
 def text_of(path):
@@ -75,23 +79,32 @@ def read(path):
     return opened(text_of(path))
 
 
-def encrypted(path):
-    """For the settings page: whether Windows has encrypted the file. None if there is none."""
+def state(path):
+    """For the settings page. "encrypted" means that Windows can also open it."""
     try:
-        return text_of(path).startswith(MARK)
+        text = text_of(path)
+        opened(text)
     except FileNotFoundError:
-        return None
+        return "missing"
     except OSError:
-        return False
+        return "unreadable"
+    return "encrypted" if text.startswith(MARK) else "readable"
 
 
 def renew(path):
     """Encrypt what an earlier version, or the owner by hand, saved readable. The old file stays until the new one is
-    complete. True if there is nothing left to do."""
+    complete. False if it couldn't be done and the readable one is still in use."""
     text = text_of(path)
-    if ENCRYPTS and not text.startswith(MARK):
+    if not ENCRYPTS or text.startswith(MARK):
+        return True
+    token = opened(text)
+    for left in range(TRIES, -1, -1):
         try:
-            workflow.write_private(path, closed(opened(text)))
+            workflow.write_private(path, closed(token))
+            return True
+        except PermissionError:
+            if left:
+                time.sleep(PAUSE)
         except OSError:
-            return False
-    return True
+            break
+    return False

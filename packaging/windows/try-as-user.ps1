@@ -208,9 +208,10 @@ Assert ((Test-Path $before_one) -and (Wait-For { Test-Broker })) 'and the first 
 Assert (Wait-For { @(Running | Where-Object { $_.CommandLine -like '*second*' }).Count -eq 0 }) 'the second one has ended'
 
 # Settings from an earlier version, with a phone and a readable access token. They have to go on working, encrypted.
-$phone = Join-Path $env:TEMP 'phone'
+$phone = Join-Path $env:TEMP "phone-$PID\profile"
 $file = Join-Path $phone 'ntfy-token'
 & $python -I -m voice_broker.desktop --profile $phone init
+Assert ($LASTEXITCODE -eq 0) 'makes settings for a phone'
 & $python -I -c "import json, sys; from pathlib import Path; r = Path(sys.argv[1]); w = r.parent / 'project'; (w / '.git').mkdir(parents=True); t = dict(git=sys.executable, codex=sys.executable); p = dict(approval='https://phone.example.org', ntfy='https://notify.example.org', topic='sample'); (r / 'desktop.json').write_text(json.dumps(dict(format=1, tools=t, workspace=w.as_posix(), path=[], phone=p))); (r / 'ntfy-token').write_text('tk_made-up-for-tests')" $phone
 Assert ($LASTEXITCODE -eq 0 -and (Get-Content $file -Raw) -eq 'tk_made-up-for-tests') 'settings with a readable access token'
 Start-Process $pythonw -ArgumentList "-I -m voice_broker.desktop --profile `"$phone`" serve"
@@ -221,8 +222,12 @@ $raw = Get-Content $file -Raw
 Assert ($raw -like 'windows-dpapi-1:*' -and $raw -notlike '*tk_made*') 'and Windows has encrypted the token'
 & $python -I -c "import sys; from pathlib import Path; from voice_broker import sealed; sys.exit(sealed.read(Path(sys.argv[1])) != 'tk_made-up-for-tests')" $file
 Assert ($LASTEXITCODE -eq 0) 'which this account can still use'
+Add-Type -AssemblyName System.Security
+$plain = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($raw.Trim().Substring(16)), $null, 'CurrentUser')
+Assert ([Text.Encoding]::UTF8.GetString($plain) -eq 'tk_made-up-for-tests') 'and .NET opens it the same way'
+Copy-Item $file (Join-Path $Trials 'encrypted.txt')      # try.ps1 looks whether another account can open it
 & $python -I -m voice_broker.desktop --profile $phone stop
-Assert (Wait-For { @(Running | Where-Object { $_.CommandLine -like '*phone*' }).Count -eq 0 }) 'that one has ended'
+Assert (Wait-For { @(Running | Where-Object { $_.CommandLine -like "*phone-$PID*" }).Count -eq 0 }) 'that one has ended'
 
 # When the program can't say how it is, its broker is not simply ended.
 $twin = Join-Path $settings 'twin.json'

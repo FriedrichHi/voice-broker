@@ -12,8 +12,11 @@ from types import SimpleNamespace
 import pytest
 
 from voice_broker import dashboard, desktop, desktop_ipc as ipc, desktop_policy as policy, sealed
+from voice_broker.audit import Audit
+from voice_broker.core import Broker
 from voice_broker.notify import NtfyNotifier, send_link
 from voice_broker.problems import Problem
+from voice_broker.store import Store
 from voice_broker.workers import managed_sessions as sessions
 
 TOKEN = "tk_made-up-for-tests"
@@ -64,6 +67,7 @@ def start(root, monkeypatch):
         monkeypatch.setattr(ipc, "serve", lambda root, broker, stop: seen.append(sealed.read(broker.notifier.token_file)))
         desktop.serve(root)
         return seen
+    monkeypatch.setenv("PATH", os.environ["PATH"])          # the start puts the profile's in its place
     monkeypatch.setattr(desktop, "require_standard_user", lambda: None)
     monkeypatch.setattr(desktop, "listener_address", lambda address: ("127.0.0.1", 0))
     return run
@@ -93,6 +97,19 @@ def test_a_token_saved_by_hand_is_taken_as_an_editor_writes_it(root, windows, st
     assert start() == [TOKEN] and hidden(root)
 
 
+def test_a_file_that_is_being_read_is_only_a_matter_of_patience(root, windows, start, monkeypatch):
+    replace, tries = Path.replace, []
+
+    def busy(old, new):
+        if new.name == "ntfy-token":
+            tries.append(new)
+            if len(tries) < 3:
+                raise PermissionError
+        return replace(old, new)
+    monkeypatch.setattr(Path, "replace", busy)
+    assert start() == [TOKEN] and len(tries) == 3 and hidden(root)
+
+
 @pytest.mark.parametrize("fails", ["encrypting", "writing"])
 def test_what_cannot_be_encrypted_now_keeps_working(root, windows, start, monkeypatch, fails):
     def refuse(*args):
@@ -114,7 +131,7 @@ def test_a_write_that_breaks_off_leaves_the_old_file(root, windows, monkeypatch)
     assert (root / "ntfy-token").read_text() == TOKEN and not list(root.glob(".*.tmp"))
 
 
-@pytest.mark.parametrize("raw", [b"", b" \n", TOKEN.encode("utf-16"), sealed.MARK.encode() + b"no base64!",
+@pytest.mark.parametrize("raw", [b"", b" \n", TOKEN.encode("utf-16"), b"private-one\nprivate-two", "privät".encode(), sealed.MARK.encode() + b"no base64!",
                                  sealed.MARK.encode() + base64.b64encode(b"from another account")])
 def test_a_token_that_cannot_be_read_stops_the_start_with_words(root, windows, start, raw):
     (root / "ntfy-token").write_bytes(raw)
@@ -122,7 +139,7 @@ def test_a_token_that_cannot_be_read_stops_the_start_with_words(root, windows, s
         start()
     assert (root / "ntfy-token").read_bytes() == raw        # nothing of it is lost
     said = (root / desktop.LOG).read_text() + json.dumps(caught.value.page())
-    assert "ntfy-token" in said and "Traceback" not in said and "base64!" not in said
+    assert "ntfy-token" in said and "Traceback" not in said and "base64!" not in said and "priv" not in said
     with ipc.owner(root):
         pass                                                # and nobody holds the lock
 
@@ -137,12 +154,31 @@ def test_another_account_cannot_open_it(root, monkeypatch):
         sealed.read(root / "ntfy-token")
 
 
-def test_other_systems_keep_it_as_it_was_and_refuse_a_file_from_windows(root, monkeypatch, start):
+def test_other_systems_keep_it_as_it_was(root, monkeypatch, start):
     monkeypatch.setattr(sealed, "ENCRYPTS", False)
     assert sealed.closed(TOKEN) == TOKEN and start() == [TOKEN] and (root / "ntfy-token").read_text() == TOKEN
-    (root / "ntfy-token").write_text(sealed.MARK + "AAAA")
-    with pytest.raises(Problem, match="can't be read any more"):
-        start()
+    monkeypatch.setattr(ipc, "serve", lambda root, broker, stop: None)
+    for raw in ("", sealed.MARK + "AAAA"):                  # no reason to refuse the start there, as before
+        (root / "ntfy-token").write_text(raw)
+        desktop.serve(root)
+        assert (root / "ntfy-token").read_text() == raw
+        with pytest.raises(sealed.Unreadable):
+            sealed.read(root / "ntfy-token")
+
+
+@pytest.mark.parametrize("raw", ["private-one\nprivate-two", "private\x01", ""])
+def test_a_token_that_cannot_be_sent_counts_as_not_sent_and_is_never_quoted(root, raw):
+    """The broker, the service and voice-passkey all handle an OSError. What Python says about such a header has it in full."""
+    (root / "ntfy-token").write_text(raw)
+    phone = NtfyNotifier("http://127.0.0.1:9", "sample", root / "ntfy-token", "https://phone.example.org")
+    broker = Broker(lambda: policy.load(root), Store(root / "broker.db"), policy.DesktopRunner(), phone,
+                    Audit(root / "audit.jsonl"), root / "STOP")
+    answer = broker.request(dict(kind="action", target="desktop.check"), "test")
+    assert answer["state"] == "failed"
+    assert "private" not in json.dumps(answer) + (root / "audit.jsonl").read_text()
+    with pytest.raises(sealed.Unreadable) as caught:
+        send_link(phone, "link", "text", "Open", "https://phone.example.org")
+    assert "private" not in str(caught.value) and caught.value.__cause__ is None
 
 
 def test_the_setup_saves_it_encrypted_or_saves_nothing(root, windows, monkeypatch):
@@ -198,11 +234,13 @@ def test_the_server_gets_the_real_token(root, windows):
 
 def test_the_page_says_how_it_really_is(root, windows):
     panel = dashboard.Panel(root)
-    assert panel.act(dict(op="where"))["token"] is False
+    assert panel.act(dict(op="where"))["token"] == "readable"
     desktop.protect_token(policy.load(root), io.StringIO())
-    assert panel.act(dict(op="where"))["token"] is True
+    assert panel.act(dict(op="where"))["token"] == "encrypted"
+    (root / "ntfy-token").write_text(sealed.MARK + "damaged!")
+    assert panel.act(dict(op="where"))["token"] == "unreadable"
     (root / "ntfy-token").unlink()
-    assert panel.act(dict(op="where"))["token"] is None
+    assert panel.act(dict(op="where"))["token"] == "missing"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="needs Windows")

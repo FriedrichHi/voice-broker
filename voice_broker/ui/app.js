@@ -540,10 +540,13 @@ const pages = {
       ) +
       section(
         "Is kept here",
-        s.platform !== "win32" || where.token === null
+        s.platform !== "win32" || where.token === "missing"
           ? "Voice Broker doesn't encrypt these files. Whoever can open your folders can read them."
-          : (where.token ? "Windows encrypts the access token for your account, so a copy of that file alone doesn't reveal it." : "The access token isn't encrypted yet. Windows does that the next time Voice Broker starts.") +
-            " The other files aren't encrypted. Whoever can open your folders can read them.",
+          : {
+              encrypted: "Windows has encrypted the access token for your account, so a copy of that file alone doesn't reveal it.",
+              readable: "The access token isn't encrypted yet. Voice Broker has Windows do that when it starts. If this still stands here afterwards, look at the log.",
+              unreadable: "The access token can't be read. Look at the log when you start Voice Broker.",
+            }[where.token] + " The other files aren't encrypted. Whoever can open your folders can read them.",
         where.places
           .map((p) => {
             const [name, holds] = PLACES[p.id];

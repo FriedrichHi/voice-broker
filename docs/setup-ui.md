@@ -84,9 +84,9 @@ On Windows the access token is encrypted for your user account. Windows can't op
 
 1. Stop Voice Broker. Make a new token on your ntfy server, for the user who may only write to the topic, and delete the old one there.
 2. Open the settings folder: **What runs and where**, then **Open folder** beside **Settings and records**. Open the file `ntfy-token` with a text editor, replace everything in it with the new token, and save it.
-3. Start Voice Broker again. On Windows it has the file encrypted right away.
+3. Start Voice Broker again. On Windows it then has the file encrypted. **What runs and where** says whether that worked.
 
-You need the same steps if you go back to an earlier version, because that one can't read the encrypted file.
+A version from before this was added (30 December 2026) can't read the encrypted file, and its messages don't reach your phone. So don't use an old and a new installation in turn with the same settings folder. If you go back to an old one, save a new token as above. It stays readable then, until a newer version starts.
 
 ## If a settings file is damaged
 

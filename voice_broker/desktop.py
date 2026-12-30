@@ -181,7 +181,10 @@ def phone_services(cfg, root):
 
 
 def protect_token(cfg, log):
-    """Before the first message goes out. Without the token no request reaches the phone, so the start fails then."""
+    """On Windows, before the first message goes out. Without the token no request reaches the phone, so the start
+    fails then."""
+    if not sealed.ENCRYPTS:
+        return
     try:
         done = sealed.renew(cfg.ntfy_token_file)
         sealed.read(cfg.ntfy_token_file)
