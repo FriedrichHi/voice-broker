@@ -12,6 +12,11 @@ from pathlib import Path
 from typing import Any
 
 TIERS = ("A", "B", "C")
+# What an action does, as far as its owner marks it, and the level of one that names no `tier` of its own.
+KINDS = {"outside": "sends something out", "delete": "deletes something", "pay": "spends money"}
+OTHER = "other"
+DEFAULT_LEVELS = {OTHER: "C", **{kind: "C" for kind in KINDS}}
+LOOSE = {"A": "runs without asking you, whoever steers your assistant", "B": "needs only a tap, which works for everybody who can read your ntfy topic"}
 SHELLS = ("posix", "powershell")
 # Kinds of value an action parameter may take; core.py checks each value against its kind.
 PARAM_KINDS = ("pid", "session", "text", "folder", "path", "number", "minutes", "sessions", "repo", "pr", "digest")
@@ -46,7 +51,7 @@ LIMITS = {
     "timeout_seconds": (DEFAULT_TIMEOUT_SECONDS, 1, 3600),
 }
 BROKER_KEYS = {"ssh_key", "known_hosts", "approval_url", "listen", "passkey_url", "rp_id", *LIMITS}
-ACTION_KEYS = {"tier", "argv", "host", "description", "params", "resolve", "own_tap", "stdin",
+ACTION_KEYS = {"kind", "tier", "argv", "host", "description", "params", "resolve", "own_tap", "stdin",
                "says", "label", "after", "notes"}
 # Escalation: approvals left waiting unseen block work, so after these many
 # minutes of waiting one summary alert goes out again, loud enough to come through silent and do
@@ -64,6 +69,7 @@ MOST_NUDGES = 20
 # Notices of what ran inside a session window: low, so they show in the list without sound or
 # buzz (only what needs a decision should).
 DEFAULT_IN_WINDOW_PRIORITY = 2
+DEFAULT_REQUEST_PRIORITY = 4
 NTFY_PRIORITIES = range(1, 6)
 QUIET_HOURS = re.compile(r"((?:[01][0-9]|2[0-3]):[0-5][0-9])-((?:[01][0-9]|2[0-3]):[0-5][0-9])")
 
@@ -119,6 +125,7 @@ class Action:
     label: str = ""
     # What the page says after an approval that went well: what runs now, and how to stop it.
     after: str = ""
+    kind: str = ""      # one of KINDS, or empty
     notes: tuple[tuple[str, str, str], ...] = ()
 
 
@@ -180,6 +187,7 @@ class Config:
     escalation: Escalation = Escalation()
     nudge: Nudge = Nudge()
     in_window_priority: int = DEFAULT_IN_WINDOW_PRIORITY
+    request_priority: int = DEFAULT_REQUEST_PRIORITY
     named_windows_only: bool = False
 
 
@@ -235,14 +243,15 @@ def _phone_addresses(broker: dict[str, Any]) -> tuple[str, str, str]:
 
 
 def parse(data: dict[str, Any], policy_version: str) -> Config:
-    _known("the policy", data, {"broker", "ntfy", "hosts", "actions", "free", "nudge", "escalation"})
+    _known("the policy", data, {"broker", "ntfy", "hosts", "levels", "actions", "free", "nudge", "escalation"})
     broker = _table(data, "broker")
     _known("[broker]", broker, BROKER_KEYS)
     approval_url, listen, passkey_url = _phone_addresses(broker)
     ntfy = _table(data, "ntfy")
-    _known("[ntfy]", ntfy, {"url", "topic", "token_file", "in_window_priority"})
+    _known("[ntfy]", ntfy, {"url", "topic", "token_file", "in_window_priority", "request_priority"})
     hosts = {name: _host(name, t) for name, t in data.get("hosts", {}).items()}
-    actions = {name: _action(name, t, hosts) for name, t in data.get("actions", {}).items()}
+    levels = _levels(data.get("levels", {}))
+    actions = {name: _action(name, t, hosts, levels) for name, t in data.get("actions", {}).items()}
     for action in actions.values():
         for covered in action.window:
             other = actions.get(covered)
@@ -270,7 +279,25 @@ def parse(data: dict[str, Any], policy_version: str) -> Config:
         nudge=_nudge(data.get("nudge", {})),
         in_window_priority=_priority(ntfy.get("in_window_priority", DEFAULT_IN_WINDOW_PRIORITY),
                                      "ntfy.in_window_priority"),
+        request_priority=_priority(ntfy.get("request_priority", DEFAULT_REQUEST_PRIORITY), "ntfy.request_priority"),
     )
+
+
+def _levels(t: Any) -> dict[str, str]:
+    _known("[levels]", t, set(DEFAULT_LEVELS))
+    if any(tier not in TIERS for tier in t.values()):
+        raise ConfigError(f"[levels] takes only {TIERS}")
+    return {**DEFAULT_LEVELS, **t}
+
+
+def looser(cfg: Config) -> list[str]:
+    """One plain sentence for each marked action and free command that takes less than the passkey. It is the
+    owner's choice, so nothing is refused."""
+    said = [f"{a.name} {KINDS[a.kind]} and {LOOSE[a.tier]}." for a in cfg.actions.values() if a.kind and a.tier in LOOSE]
+    covered = {name for a in cfg.actions.values() for name in a.window}
+    said += [f"{a.name} {KINDS[a.kind]}, and a window can cover it, so one tap can allow it many times."
+             for a in cfg.actions.values() if a.kind and a.name in covered]
+    return said + [f"The free command {f.kind} can run anything on {f.host} and {LOOSE[f.tier]}." for f in cfg.free.values() if f.tier in LOOSE]
 
 
 def _escalation(t: Any) -> Escalation:
@@ -364,7 +391,7 @@ def _internal(name: str, t: dict[str, Any]) -> Action:
     return Action(name, "A", (), None, str(t.get("description", "")), internal=t["internal"])
 
 
-def _action(name: str, t: dict[str, Any], hosts: dict[str, Host]) -> Action:
+def _action(name: str, t: dict[str, Any], hosts: dict[str, Host], levels: dict[str, str]) -> Action:
     if "window" in t:
         return _window(name, t)
     if "internal" in t:
@@ -396,9 +423,13 @@ def _action(name: str, t: dict[str, Any], hosts: dict[str, Host]) -> Action:
     after = t.get("after", "")
     if not isinstance(after, str) or len(after) > MAX_SAYS_CHARS or not after.isprintable():
         raise ConfigError(f"actions.{name}.after must be one line of at most {MAX_SAYS_CHARS} characters")
-    return Action(name, _tier(t, f"actions.{name}"), tuple(argv), host, str(t.get("description", "")), params,
+    kind = t.get("kind", "")
+    if "kind" in t and kind not in KINDS:
+        raise ConfigError(f"actions.{name}.kind must be one of {tuple(KINDS)}")
+    tier = _tier(t, f"actions.{name}") if "tier" in t else levels[kind or OTHER]
+    return Action(name, tier, tuple(argv), host, str(t.get("description", "")), params,
                   tuple(resolve), own_tap=own_tap, stdin=stdin,
-                  says=says, label=label, after=after, notes=notes)
+                  says=says, label=label, after=after, notes=notes, kind=kind)
 
 
 MAX_SAYS_CHARS, MAX_LABEL_CHARS, MAX_NOTE_CHARS = 300, 80, 300

@@ -51,7 +51,7 @@ The decisions are the real ones. The phone and the command are simulated. The wi
 | --- | --- | --- |
 | **A** | nothing, it runs at once | list the sessions, read the last answer |
 | **B** | one tap on your phone | start a coding session, send it a message, interrupt it |
-| **C** | a tap and your passkey (fingerprint, face or device PIN) | actions of your own that you would not want to approve by accident |
+| **C** | a tap and your passkey (fingerprint, face or device PIN) | whatever you would not want to approve by accident. You choose |
 
 Two more things make this usable for longer work:
 
@@ -63,9 +63,9 @@ Two more things make this usable for longer work:
 **On Windows, macOS or a Linux desktop: the settings page.** No policy file to write.
 
 - Once, when you connect your phone: Codex, Hermes or both, one repository folder, your ntfy server and topic, and the address of the approval page.
-- Whenever you like, with the broker stopped: switch a connected agent on or off, how long a window may be (none, or 10 to 120 minutes), whether it has to name its sessions, how long a request waits for you, how many may ask you in an hour, reminders, quiet hours, and how long records are kept.
+- Whenever you like, with the broker stopped: switch a connected agent on or off, how long a window may be (none, or 10 to 120 minutes), whether it has to name its sessions, how long a request waits for you, how many may ask you in an hour, how loud each kind of notification is, reminders, quiet hours, and how long records are kept.
 
-**You can't change the level of an action there.** The desktop version comes with a fixed list of actions for coding sessions, and their levels are built in. Reading is level A. Starting, messaging, interrupting and ending a session are level B, and so is opening a window. **So in the desktop version no real action needs your passkey today, a tap is enough.** Only the passkey test is level C. You can't add your own actions either. To change the folder, the phone connection or which agents are connected, you set up a new profile.
+**You choose what each action needs:** nothing, a tap, or a tap and your passkey. It starts out like this: listing and reading sessions needs nothing. Starting, messaging, interrupting and ending one needs a tap, and so does opening a window. A window can't be set to nothing. Where a looser choice opens something up, the page says so in one sentence. You can't add your own actions either. To change the folder, the phone connection or which agents are connected, you set up a new profile.
 
 **As a service on a Linux server: one file, written by hand.** There is no settings page for it. In return you decide everything: your own actions, the level of each one, what a window covers, and other machines over SSH. [How to write a policy](docs/policy.md) explains the file, and [examples/broker.toml](examples/broker.toml) is a harmless one to start from.
 

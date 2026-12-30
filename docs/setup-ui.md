@@ -31,7 +31,7 @@ The page leads you through six steps. You can stop at any point: phone, folder a
 5. **Code.** Enter the six digits from your phone within five minutes. You have five tries. The page shows exactly what will be saved.
 6. **Done.** The setup is saved, and Voice Broker is started. If it doesn't start, the page says why. Copy the text for your assistant into its settings file, leave `trust: untrusted` for Hermes as it is, and restart that program. Then ask it for `desktop.status` in a new conversation. You can also send a test request to your phone here.
 
-Later, under **Phone**, you can add a passkey. No real action needs one in this version. To remove one, run `voice-desktop devices` and then `voice-desktop remove ID`, with the ID it shows.
+Later, under **Phone**, you can add a passkey. Under **Permissions** you then choose which actions need it. To remove one, run `voice-desktop devices` and then `voice-desktop remove ID`, with the ID it shows.
 
 ## Optional private ntfy server
 
@@ -62,8 +62,8 @@ Every setting has one line that says what it does. The i beside it says more, an
 | Overview | whether it runs, open windows and sessions, the last requests |
 | Phone | the connection, a test request, passkeys |
 | Agents | which agents are in use, their models, and the text for your assistant |
-| Permissions | the longest window, how long a request waits, how many may ask in an hour, what is kept |
-| Reminders | reminders, quiet hours, how loud notices are |
+| Permissions | what each action needs (nothing, a tap, or a tap and your passkey), the longest window and how many steps it may have, how long a request waits, how many may wait and may ask in an hour, what is kept |
+| Reminders | reminders, quiet hours, how loud requests, reminders and notices are |
 | How it talks to you | wishes for your assistant. They count from the next time it connects. It can ignore them |
 | What runs and where | where things are kept, what runs in the background, what leaves this computer, the log, and starting with this computer (off until you switch it on) |
 | Copy settings | your wishes and reminders as a file for another computer. Never tokens, passkeys, folders, your own words or anything under Permissions |
@@ -71,8 +71,9 @@ Every setting has one line that says what it does. The i beside it says more, an
 
 ## What you can't change here
 
-- **The level of an action.** The list of actions and their levels are built in. Status, listing and reading run at once, and so does closing windows. Starting, messaging, interrupting and ending a session, opening a window and the tap test need a tap. Only the passkey test needs the passkey, so no real action is protected by it today.
-- **What a window covers.** Always starting, messaging and ending sessions, never interrupting. After 60 actions in one window the phone is asked again, unless another open window covers the request.
+- **What always runs at once.** The status, reading requests, and closing windows.
+- **That a window has to be approved.** It takes a tap or your passkey, never nothing.
+- **What a window covers.** Starting, messaging and ending sessions, as far as you set them to a tap. Never interrupting or reading, and never what needs your passkey.
 - **Your own actions or other machines.** They need the [Linux service](setup.md) and its [policy file](policy.md).
 - **The repository folder, the phone connection and which agents are connected.** They are saved once, when you enter the code. After that you can only switch a connected agent off and on.
 

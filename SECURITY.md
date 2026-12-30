@@ -10,14 +10,14 @@ If you think somebody already used a hole: stop the broker, stop the worker acco
 
 ## The idea
 
-The broker gives an assistant access to your machines, within limits. The main risk is that somebody else drives the assistant, by getting into a session or through instructions hidden in something it reads. Then the damage has to stay small. So the assistant is not trusted. It can only ask, for actions on a fixed list, and a separate program decides. In the desktop version that list and its levels are built in. With the Linux service you write it yourself. Everything else has to be trusted: the machine the broker runs on, your phone, the ntfy server and the proxy in front of the approval page.
+The broker gives an assistant access to your machines, within limits. The main risk is that somebody else drives the assistant, by getting into a session or through instructions hidden in something it reads. Then the damage has to stay small. So the assistant is not trusted. It can only ask, for actions on a fixed list, and a separate program decides. In the desktop version that list is built in, and you choose the level of each action. With the Linux service you write it yourself. Everything else has to be trusted: the machine the broker runs on, your phone, the ntfy server and the proxy in front of the approval page.
 
 ## Who can do what
 
 | Somebody controls | They can | They can't |
 | --- | --- | --- |
 | **the assistant**, or a text it reads | run every level A action and see its output, ask for anything else in the policy, use a window that is open right now (each one up to a number of actions, 60 unless your policy file says otherwise; then the phone is asked again, unless another open window covers the request) | approve, change the policy, run something that isn't listed, ask more often than the limits allow |
-| **read access to your ntfy topic** | read your requests, **approve level B requests** (in the desktop version that is every real action that asks), close windows, and use the very first passkey enrolment link if they are faster than you | approve level C without your passkey |
+| **read access to your ntfy topic** | read your requests, **approve level B requests** (in the desktop version that is every real action that asks, unless you set it to your passkey), close windows, and use the very first passkey enrolment link if they are faster than you | approve level C without your passkey |
 | **a login to your ntfy server that may publish** | send you fake notifications | make the broker accept them: it checks a one-time token |
 | **the network between phone and broker** | keep the approval page busy, so that Approve, Deny and Stop don't get through. With plain HTTP also: read a button and press it themselves | approve something, if you use HTTPS |
 | **the broker's account**, its policy file or its code | everything the broker can do | |
@@ -43,7 +43,8 @@ The broker gives an assistant access to your machines, within limits. The main r
 
 - Approving something without reading it.
 - A secret inside a file that a session is allowed to read. No filter recognises those reliably. Use a repository without secrets.
-- With the Linux service: a policy file of your own that puts something dangerous on level A, or contains a free-form command. The examples contain none.
+- A level you set lower yourself. In the desktop version, an action set to Nothing runs for whoever steers your assistant, and your phone hears nothing about it. It is only listed under Recent requests and in the audit file. The page says so where you choose it.
+- With the Linux service: a policy file of your own that puts something dangerous on level A, or contains a free-form command. The examples contain none. For actions you marked with a `kind`, and for free commands, the service says at its start which ones need less than your passkey.
 - Other users of the same machine who look at the list of running programs. For an action over SSH the text of a task is part of the command line, here and on the other machine.
 - Two sessions with the same name. A window names sessions, and a new session can take a name that was used before.
 - On macOS, a very small gap: the broker checks that a process number still belongs to the session and then stops it by that number. On Linux both happen in one step.

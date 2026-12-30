@@ -260,7 +260,8 @@ def build_broker(cfg_path: Path, state: Path) -> tuple[Broker, config.Config]:
         return config.load(cfg_path)
 
     cfg = load()
-    notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url)
+    notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url,
+                            cfg.request_priority)
     passkeys = None
     if cfg.rp_id and cfg.passkey_url:
         from voice_broker.passkey import Passkeys  # needs the webauthn package (the release's environment)
@@ -303,6 +304,8 @@ def main() -> None:
     sock = Path(os.environ.get("VOICE_BROKER_SOCKET", DEFAULT_SOCKET))
     client_uid = pwd.getpwnam(os.environ.get("VOICE_BROKER_CLIENT_USER", DEFAULT_CLIENT_USER)).pw_uid
     broker, cfg = build_broker(cfg_path, state)
+    for line in config.looser(cfg):
+        print("Good to know: " + line, file=sys.stderr)
     http = BoundedHTTPServer(listener_address(cfg.listen or cfg.approval_url), decide_handler(broker))
     threading.Thread(target=http.serve_forever, daemon=True).start()
     start_escalator(broker)

@@ -24,6 +24,20 @@ PORTABLE = {
     "reminders": [2, 1, 3, 5],
     "priority": [2, 1, 3, 4],
 }
+# What an action needs: nothing, a tap, or a tap and the passkey. The first is how it starts out.
+ASKS, FREE = ["tap", "nothing", "passkey"], ["nothing", "tap", "passkey"]
+LEVELS = {
+    "levelStart": ASKS, "levelMessage": ASKS, "levelInterrupt": ASKS, "levelEnd": ASKS,
+    "levelRead": FREE, "levelList": FREE,
+    "levelWindow": ["tap", "passkey"],      # a window for nothing would make every other level nothing
+}
+LATER = {
+    **LEVELS,
+    "waiting": [3, 1, 2, 5, 10],
+    "windowSteps": [60, 10, 20, 30, 120],
+    "askLoud": [4, 1, 2, 3, 5],
+    "remindLoud": [5, 1, 2, 3, 4],
+}
 LOCAL = {
     "ceiling": [120, 0, 10, 15, 30, 60, 90],
     "expiry": [2, 1, 3, 5, 10],
@@ -38,6 +52,7 @@ LOCAL = {
     "codex": [True, False], "hermes": [True, False],
     "codexModel": "", "hermesModel": "", "effort": ["default", "low", "medium", "high"],
     "note": "",
+    **LATER,        # settings files from before these are read with the first choice of each
 }
 PRESETS = {
     "Guided": dict(window=15, speech="detailed", progress="frequent", readback=True, clarify=True),
@@ -89,7 +104,8 @@ def load(root):
     path = root / "workflow.json"
     if not path.exists():
         return DEFAULTS.copy()
-    return validate(json.loads(path.read_bytes(), object_pairs_hook=unique))
+    saved = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    return validate({**{k: DEFAULTS[k] for k in LATER}, **saved} if isinstance(saved, dict) else saved)
 
 
 def save_private(path, data):

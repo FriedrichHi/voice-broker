@@ -92,6 +92,7 @@ async function api(op, data = {}) {
 const HELP_BUTTONS = {
   again: () => button("try-again", "Try again"),
   refresh: () => button("refresh", "Refresh"),
+  "open-phone": () => link("phone", "Go to Phone"),
   reload: () => button("reload", "Load the current settings"),
   log: () => button("show-log", "Show the log"),
   cancel: () => button("cancel", "Start over"),
@@ -224,7 +225,7 @@ function setting(k) {
   } else if (Array.isArray(options) && typeof options[0] === "boolean")
     input = `<input type="checkbox" role="switch" ${common} ${v ? "checked" : ""}>`;
   else if (Array.isArray(options)) {
-    const sorted = options.every((o) => typeof o === "number") ? [...options].sort((a, b) => a - b) : options;
+    const sorted = options.every((o) => typeof o === "number") ? [...options].sort((a, b) => a - b) : w.order ? w.order.filter((o) => options.includes(o)) : options;
     input = `<select ${common}>${sorted
       .map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(pretty(k, o))}${same(k, o) ? " (default)" : ""}</option>`)
       .join("")}</select>`;
@@ -451,7 +452,7 @@ const pages = {
         title("Phone", "Your phone isn't connected yet. Without it nothing on this computer can be started or changed through Voice Broker.") +
         controls(button("step-welcome", "Set it up", "primary"))
       );
-    const [open, more] = info("passkeys", "<p>A passkey is your phone's own way to prove that it is you, with a fingerprint, your face or a code. In this version no real action needs your passkey, a tap is enough. Only the passkey test asks for it, and adding another passkey needs one you already have.</p>");
+    const [open, more] = info("passkeys", "<p>A passkey is your phone's own way to prove that it is you, with a fingerprint, your face or a code. An action asks for it if you choose so under Permissions. The passkey test always asks for it, and adding another passkey needs one you already have.</p>");
     return (
       title("Phone", "How requests reach you, and a way to try it.") +
       section(
@@ -489,17 +490,18 @@ const pages = {
   limits() {
     return (
       title("Permissions", "What your assistant may do without asking each time, and how often it may ask. These settings are never copied to or from another computer.") +
-      section("Always the same", "", `<dl class="facts"><dt>Runs at once</dt><dd>Asking whether Voice Broker is there, listing sessions, reading their questions and answers, reading requests with their text, also refused ones, closing windows.</dd><dt>Takes your tap</dt><dd>Starting, messaging, interrupting and ending a session, and opening a window.</dd><dt>Never in a window</dt><dd>Interrupting. That always asks you.</dd></dl>`) +
-      section("Windows", "", settings("ceiling", "namesOnly")) +
-      section("Requests", "", settings("expiry", "limit")) +
+      section("What each action needs", s.keys.length ? "" : `To choose your passkey, add one under ${link("phone", "Phone", "quiet")} first.`, settings("levelStart", "levelMessage", "levelInterrupt", "levelEnd", "levelRead", "levelList", "levelWindow")) +
+      section("Always at once", "", "<p>Asking whether Voice Broker is there, reading requests with their text, also refused ones, and closing windows. These only look, or take permission away.</p>") +
+      section("Windows", "", settings("ceiling", "namesOnly", "windowSteps")) +
+      section("Requests", "", settings("expiry", "limit", "waiting")) +
       section("What is kept", "Two of three records can be shortened here. The audit file can't.", settings("retention", "history") + controls(link("where", "See all files")))
     );
   },
   alerts() {
     return (
       title("Reminders", "How your phone gets your attention while a request waits.") +
-      section("While a request waits", draft.cadence >= draft.expiry ? `<b>Good to know:</b> requests run out after ${esc(pretty("expiry", draft.expiry))}, so the first reminder would come too late.` : "", settings("nudge", "cadence", "reminders", "combine", "quiet")) +
-      section("Notices", "", settings("priority", "events") + (window.Notification?.permission === "granted" || demo ? "" : controls(button("permission", "Allow notices in this browser"))))
+      section("While a request waits", draft.cadence >= draft.expiry ? `<b>Good to know:</b> requests run out after ${esc(pretty("expiry", draft.expiry))}, so the first reminder would come too late.` : "", settings("nudge", "cadence", "reminders", "remindLoud", "combine", "quiet")) +
+      section("How loud", "", settings("askLoud", "priority", "events") + (window.Notification?.permission === "granted" || demo ? "" : controls(button("permission", "Allow notices in this browser"))))
     );
   },
   talk() {
@@ -535,7 +537,7 @@ const pages = {
           ? row("To your ntfy server", `Each request that needs your yes with the text of its task, reminders, and notices about steps in a window. Goes to <span class="path">${esc(s.phone.ntfy)}</span> and from there to your phone. The buttons in these messages work for everybody who can read the topic. How ntfy delivers them, and through whom, depends on your server and phone.`)
           : row("Nothing yet", "No phone is connected.")) +
           (s.phone ? row("Through your private address", "Your phone opens the full request there and sends back your decision. Whoever runs that address, or a program in front of it, can see both. Use your own and switch off its request log.") : "") +
-          row("To your assistant", "When it connects: your wishes under How it talks to you, with your own words. Without asking you: the list of actions, the path of your project folder, requests with their text, state and results, also those that wait or were refused, and the names, questions and answers of sessions. It may pass all of this on to the company that runs it, for example OpenAI or Anthropic.") +
+          row("To your assistant", "When it connects: your wishes under How it talks to you, with your own words. Without asking you: the list of actions, the path of your project folder, requests with their text, state and results, also those that wait or were refused, and, unless you chose otherwise under Permissions, the names, questions and answers of sessions. It may pass all of this on to the company that runs it, for example OpenAI or Anthropic.") +
           row("From Codex and Hermes", "Your tasks, the files they read and the results go to the company that runs the model."),
       ) +
       section(
@@ -715,7 +717,7 @@ async function step(id) {
 const QUESTIONS = {
   start: () => s.stopped && ["Start Voice Broker again?", "You stopped it. From now on it takes requests again, and if you switched that on, it also starts when you sign in.", "Start again"],
   stop: () => ["Stop Voice Broker?", "All open windows close and no assistant can ask any more. Sessions that are working go on. It stays off, also after a restart, until you start it here again.", "Stop it", true],
-  close: () => ["Close all windows?", "Your assistant then needs your tap again to start, message or end a session.", "Close them", true],
+  close: () => ["Close all windows?", "Your assistant then has to ask you again for everything that takes a tap.", "Close them", true],
   enrol: () => ["Send the link to your phone?", "For your first passkey the link alone is enough, so whoever opens it first can add theirs. Only go on if nobody else reads this topic. Later ones also need a passkey you already have.", "Send it"],
 };
 async function act(id, seen = s?.stop) {

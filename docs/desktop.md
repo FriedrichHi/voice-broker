@@ -1,6 +1,6 @@
 # Windows and macOS
 
-You set this version up on a [settings page](setup-ui.md) or with the commands below, not in a policy file. The list of actions and their levels are built in.
+You set this version up on a [settings page](setup-ui.md) or with the commands below, not in a policy file. The list of actions is built in. What each one needs (nothing, a tap, or a tap and your passkey) you choose under Permissions.
 
 One local broker can serve Codex and Hermes together. It runs under a signed-in user and goes offline during sleep or shutdown. An optional login item starts it again next time. The apps launch their own lightweight stdio clients. A phone can approve requests over a private HTTPS connection.
 

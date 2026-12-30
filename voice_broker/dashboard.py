@@ -529,6 +529,7 @@ class Panel:
                           kept="Your change was not saved.", action="reload")
         values = workflow.preview(body["text"], prefs) if body["op"] == "apply" else workflow.validate(body["prefs"])
         self.check_enabled(prefs, values)
+        self.check_passkey(prefs, values)
         return prefs, values
 
     def write(self, body):
@@ -573,6 +574,14 @@ class Panel:
         added = {a for a in ("codex", "hermes") if a in tools and after[a] and not before[a]}
         if added:
             policy.check_tools(tools, added)
+
+    def check_passkey(self, before, after):
+        """Without a passkey nobody could approve what needs one, so it would only ever be refused."""
+        added = [k for k in workflow.LEVELS if after[k] == "passkey" != before[k]]
+        if added and not read_rows(self.root / "passkeys.db", "SELECT 1 FROM passkeys LIMIT 1"):
+            raise Problem("There is no passkey yet, so nobody could approve this.",
+                          "Add one under Phone first, then choose it here.", field=added[0], action="open-phone",
+                          kept=UNCHANGED)
 
 
 EXPIRED = Problem("This page locked itself, because it hadn't loaded or saved anything for 30 minutes.",

@@ -169,7 +169,8 @@ def quiet(log):
 
 
 def phone_services(cfg, root):
-    notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url)
+    notifier = NtfyNotifier(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token_file, cfg.approval_url, cfg.passkey_url,
+                            cfg.request_priority)
     keys = Passkeys(root / "passkeys.db", cfg.rp_id, cfg.passkey_url) if cfg.rp_id else None
     return notifier, keys
 

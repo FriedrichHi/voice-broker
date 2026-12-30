@@ -10,6 +10,8 @@ The first public version. Earlier numbers were private previews.
 - The settings page says at its top, in plain words, whether the broker is running and since when.
 - The first start leads through the setup step by step: what you need, agents and folder, phone, a summary before anything is saved, real checks, and one next step at the end.
 - The settings page is new. Every setting says in one line what it does, explains more on request, marks its default and can go back to it. Saving restarts Voice Broker by itself if you agree.
+- You choose what each action needs: nothing, a tap, or a tap and your passkey. How loud requests and reminders are, how many requests may wait and how many steps a window may have are settings, too. Everything starts out as it was.
+- In the policy file an action can say that it sends something out, deletes something or spends money, and `[levels]` sets the level for each of these and for actions without a level. The starting value is the passkey.
 - Saving while Voice Broker runs is one step: everything is checked first, and a Stop in between counts.
 - The log is written however Voice Broker was started, and says when that was.
 - "What runs and where" shows where things are kept, what runs in the background, what leaves this computer, and the log.
