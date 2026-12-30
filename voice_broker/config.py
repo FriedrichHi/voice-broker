@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -391,7 +392,8 @@ def _internal(name: str, t: dict[str, Any]) -> Action:
     return Action(name, "A", (), None, str(t.get("description", "")), internal=t["internal"])
 
 
-def _action(name: str, t: dict[str, Any], hosts: dict[str, Host], levels: dict[str, str]) -> Action:
+def _action(name: str, t: dict[str, Any], hosts: dict[str, Host],
+            levels: Mapping[str, str] = DEFAULT_LEVELS) -> Action:
     if "window" in t:
         return _window(name, t)
     if "internal" in t:
